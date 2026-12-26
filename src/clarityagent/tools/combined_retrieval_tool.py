@@ -73,7 +73,7 @@ class CombinedRetrievalTool(BaseTool):
             return all_results
         vector_store = ChromaVectorStore(chroma_collection=chroma_collection)
         index = VectorStoreIndex.from_vector_store(vector_store)
-        retriever = index.as_retriever(similarity_top_k=5)
+        retriever = index.as_retriever(similarity_top_k=3)
         
         for purpose in tag_purposes:
             retrieved_nodes = retriever.retrieve(purpose)
@@ -95,7 +95,7 @@ class CombinedRetrievalTool(BaseTool):
             return all_results
         vector_store = ChromaVectorStore(chroma_collection=chroma_collection)
         index = VectorStoreIndex.from_vector_store(vector_store)
-        retriever = index.as_retriever(similarity_top_k=3)
+        retriever = index.as_retriever(similarity_top_k=4)
         
         retrieved_nodes = retriever.retrieve(rule_description)
         for node in retrieved_nodes:
@@ -124,20 +124,20 @@ class CombinedRetrievalTool(BaseTool):
             print("  No tags found.")
         else:
             for tag in tags_found:
-                status = "PASS" if tag['verified_score'] > 0.5 else "FAIL"
+                status = "PASS" if tag['verified_score'] > 0.68 else "FAIL"
                 print(f"  - Query: \"{tag['query_purpose']}\"")
                 print(f"    - Found: \"{tag['found_text']}\" (ID: {tag['id']})")
-                print(f"    - Scores -> Verified: {tag['verified_score']:.4f} [Threshold > 0.5 -> {status}]")
+                print(f"    - Scores -> Verified: {tag['verified_score']:.4f} [Threshold > 0.68 -> {status}]")
 
         print("\n" + "-"*50); print(f"\n[RESULTS] Rules Found:")
         if not rules_found:
             print("  No rules found.")
         else:
             for rule in rules_found:
-                status = "PASS" if rule['verified_score'] > 0.5 else "FAIL"
+                status = "PASS" if rule['verified_score'] > 0.7 else "FAIL"
                 print(f"  - Query: \"{rule['query_description']}\"")
                 print(f"    - Found: \"{rule['found_text']}\" (ID: {rule['id']})")
-                print(f"    - Scores -> Verified: {rule['verified_score']:.4f} [Threshold > 0.5 -> {status}]")
+                print(f"    - Scores -> Verified: {rule['verified_score']:.4f} [Threshold > 0.7 -> {status}]")
 
         if any(item.get('db_score', 1.0) == 0.0 for item in tags_found + rules_found):
             print("\n[DIAGNOSTIC NOTE]: One or more 'DB Score' values are exactly 0.0.")
@@ -145,8 +145,8 @@ class CombinedRetrievalTool(BaseTool):
 
         print("\n" + "="*50 + "\n")
         
-        tag_ids = [item['id'] for item in tags_found if item['verified_score'] > 0.5]
-        rule_ids = [item['id'] for item in rules_found if item['verified_score'] > 0.5]
+        tag_ids = [item['id'] for item in tags_found if item['verified_score'] > 0.68]
+        rule_ids = [item['id'] for item in rules_found if item['verified_score'] > 0.7]
         
         return {
             "retrieved_tag_ids": list(set(tag_ids)),

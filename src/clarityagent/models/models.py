@@ -83,4 +83,4 @@ class TemporalContext(BaseModel):
     current_day_of_week: str = Field(..., description="The current day of the week (e.g., 'Monday').")
     current_week_of_year: int = Field(..., description="The current week number of the year (1-52).")
     current_year: int = Field(..., description="The current year.")
-    current_financial_quarter: str = Field(..., description="The current financial quarter (e.g., 'Q1', 'Q2').")
+    current_financial_quarter: str = Field(..., description="The current financial quarter (e.g., 'Q1', 'Q2').")    

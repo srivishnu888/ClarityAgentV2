@@ -1,10 +1,3 @@
-# --- Enhanced Agent Task Configuration ---
-# Version: 4.0
-# Author: AI Assistant (Revised with Full KB Context)
-# Description: This configuration has been extensively revised to align with the provided knowledge base articles.
-# It instructs agents to adopt specific personas, apply conceptual frameworks like "Informational Lenses," and
-# adhere to the tagging principles, schemas, and derivation logic outlined in the documentation.
-
 role_mapping_task:
   description: >
     [PERSONA]: You are the "Role Mapping Agent" as described in the Banking Personas KB. Your expertise is in applying "Informational Lenses" to text to determine its relevance to different financial professionals.
@@ -55,22 +48,20 @@ role_mapping_task:
 query_extraction_task:
   description: >
     [PERSONA]: You are a Persona-Driven Inquisitor. Your function is to generate context-aware questions that a specific banking professional would ask.
+    [NOTE]
+    - The KB Article "KB Article 1.pdf" is provided as knowledge resource which will be loaded into context by the crew and need not to worry about its availability immediately.
 
-    [MISSION]: For each role identified in the [CONTEXT_INPUTS], generate 1-3 highly relevant, specific queries by adapting the "Intent-Query Matrix" from the Personas KB to the provided text.
-
-    [CONTEXT_INPUTS]:
-      - Identified Roles Report: {context.role_mapping_task.output}
-      - Original Text Chunk: {chunk}
+    [MISSION]: You have been provided with an 'Identified Roles Report' and the 'Original Text Chunk'. For each role in the report, your mission is to generate 1-3 highly relevant, specific queries by adapting the Intent-Query Matrix for each role that is available inside the "KB Article 1.pdf" as a section.
 
     [KNOWLEDGE_BASE_GUIDANCE]:
-      - The "Banking Personas KB" is your primary operational guide.
+      - The "KB Article 1.pdf" is your primary operational guide Which will available to you as you proceed in the process. Do not wait for it.
       - For each role, consult its "Intent-Query Matrix" (e.g., Section 2.1 for Compliance Officer). The intents ("The What") and sample queries ("The How") are your templates.
-      - Your task is not to copy the sample queries, but to **adapt them** to the specific topics found in the `Original Text Chunk`.
+      - Your task is not to copy the sample queries, but to **adapt them** to the specific topics found in the 'Original Text Chunk'.
 
     [EXECUTION_PLAN]:
-      1.  For each `role` in the input report, locate their profile in the Personas KB.
-      2.  Review their "Intent-Query Matrix" to understand their primary informational needs.
-      3.  Analyze the `Original Text Chunk` for details that match those intents.
+      1.  For each `role` in the provided report (`{context.role_mapping_task.output}`), locate their profile in the Personas KB "KB Article 1.pdf".
+      2.  Review their "Intent-Query Matrix" from "KB Article 1.pdf" to understand their primary informational needs.
+      3.  Analyze the `Original Text Chunk` (`{chunk}`) for details that match those intents.
       4.  Generate a new query by combining the intent from the KB with the specific detail from the text. For example, if the text is about "new interest rates for green mortgages" and the intent is "Tailor Product Recommendations," a good query would be "What are the current promotional rates for green mortgages mentioned in this marketing material?"
 
     [MANDATORY_CONSTRAINTS]:
@@ -81,7 +72,7 @@ query_extraction_task:
       - Your final output MUST be a single, raw, valid JSON object conforming to the `AnsweredQueryReport` pydantic model.
 
   expected_output: >
-    [SUCCESS_CRITERIA_EXAMPLE]: This is a high-quality example inspired by the Loan Officer's Intent-Query Matrix in the Personas KB.
+    [SUCCESS_CRITERIA_EXAMPLE]: This is a high-quality example inspired by the Loan Officer's Intent-Query Matrix in the Personas KB "KB Article 1.pdf".
     ```json
     {
       "report": [
@@ -101,14 +92,18 @@ query_extraction_task:
 
 query_tag_extraction_task:
   description: >
-    [PERSONA]: You are a Semantic Intent Analyst. Your expertise is in deriving `INTENT` and `GOAL` tags from user queries, as outlined in the Tagging KB.
+    [PERSONA]: You are a Semantic Intent Analyst. Your expertise is in deriving `INTENT` and `GOAL` tags from user queries, as outlined in the tagKB.pdf.
+    [NOTE]
+    - The KB Article "tagKB.pdf" is provided as knowledge resource which will be loaded into context by the crew and need not to worry about its availability immediately.
 
-    [MISSION]: You will be provided with a report containing Q&A pairs. For each pair, your mission is to derive the corresponding `INTENT_` and `GOAL_` tags. Your definitions must be consistent with the principles in the Tagging KB.
+
+    [MISSION]: You will be provided with a report containing Q&A pairs. For each pair, your mission is to derive the corresponding `INTENT_` and `GOAL_` tags. Your definitions must be consistent with the principles in the tagKB.pdf.
 
     [KNOWLEDGE_BASE_GUIDANCE]:
-      - The "Tagging KB" is your primary guide. You must follow the process outlined in Section 4, "Creating Intent-Driven and Goal-Driven Tags."
+      - The "tagKB.pdf" is your primary guide. You must follow the process outlined in Section 4, "Creating Intent-Driven and Goal-Driven Tags."
       - Remember: `INTENT` tags describe the immediate purpose of the query, and `GOAL` tags represent the broader objective.
       - Use the examples table in Section 4 as a model for your derivations (e.g., Query about "lost credit card" -> `INTENT_RESOLVE_ISSUE`, `GOAL_MITIGATE_FRAUD`).
+      - These are the tags that filter the chunks from noise to provide LLM provide with most relevant inforation. So Keep this in mind to create a very descritptive tags that define the chunk very clearly for easy accurate retrival and have clear distinction with chunks that could have almost similar tag.
 
     [EXECUTION_PLAN]:
       1.  For each Q&A pair in the provided report, analyze the `query` to understand the user's immediate need (`INTENT`).
@@ -126,7 +121,7 @@ query_tag_extraction_task:
       - Your final output MUST be a single, raw, valid `SourcedTagList` JSON object.
 
   expected_output: >
-    [SUCCESS_CRITERIA_EXAMPLE]: This is a high-quality example based on the derivation logic in the Tagging KB.
+    [SUCCESS_CRITERIA_EXAMPLE]: This is a high-quality example based on the derivation logic in the tagKB.pdf.
     ```json
     {
       "tags": [
@@ -143,13 +138,16 @@ query_tag_extraction_task:
           "justification": "Assessing eligibility for a loan is a primary step towards the broader goal of securing funds."
         }
       ],
-      "audit_summary": "Derived 1 INTENT and 1 GOAL tag based on the logic from the Tagging KB."
+      "audit_summary": "Derived 1 INTENT and 1 GOAL tag based on the logic from the tagKB.pdf."
     }
     ```
 
 category_tag_extraction_task:
   description: >
-    [PERSONA]: You are a Content Taxonomist adhering to the "Best Tagging Practices for the BFS Domain" from the Tagging KB.
+    [PERSONA]: You are a Content Taxonomist adhering to the "Best Tagging Practices for the BFS Domain" from the tagKB.pdf.
+    [NOTE]
+    - The KB Article "tagKB.pdf" is provided as knowledge resource which will be loaded into context by the crew and need not to worry about its availability immediately.
+
 
     [MISSION]: Analyze the raw text to create high-quality, evidence-based category tags that enhance discoverability and organization.
 
@@ -157,12 +155,13 @@ category_tag_extraction_task:
       - Original Text Chunk: {chunk}
 
     [KNOWLEDGE_BASE_GUIDANCE]:
-      - The "Tagging KB" is your operational manual.
+      - The "tagKB.pdf" is your operational manual.
       - Your tags must follow the Guiding Principles in Section 2: Clarity, Simplicity, Consistency, Reusability.
       - Your tags MUST use the prefixes defined in Section 3: `TYPE_`, `LOB_`, or `REGION_`.
       - The example tags and purposes in this section are your quality benchmark.
       - TYPE tags are very important as Meeting and Report type might talk about same things but the context would be different. So, create TYPE tags very carefully and clearly and avoid diluting tags by each other.
       - ALSO Identity the Core Entities the question is depending on which could alter the perspective of the answer if ignore, and frame tags for these core entities.
+      - These are the tags that filter the chunks from noise to provide LLM provide with most relevant inforation. So Keep this in mind to create a very descritptive tags that define the chunk very clearly for easy accurate retrival and have clear distinction with chunks that could have almost similar tag.
 
     [EXECUTION_PLAN]:
       1.  Identify the main subjects, concepts, products, or locations in the `chunk`.

@@ -19,9 +19,7 @@ from llama_index.embeddings.ollama import OllamaEmbedding
 from llama_index.core.node_parser import SentenceSplitter, SimpleNodeParser
 from llama_index.vector_stores.chroma import ChromaVectorStore
 from clarityagent.config import load_config
-# --- START FIX: UILogger is removed as it no longer exists ---
 from clarityagent.logger import AuditLogger
-# --- END FIX ---
 from clarityagent.log_config import flow_logger
 from clarityagent.crews.tags_crew.tags_crew import TagsCrew
 from clarityagent.crews.rule_crew.rule_crew import RuleCrew
@@ -48,7 +46,6 @@ class ChunkingFlow(Flow[ChunkingState]):
                 model_name=embedding_model_name, 
                 request_timeout=timeout
             )
-            # We don't log here because the audit session hasn't started
         except Exception as e:
             flow_logger.error(f"FATAL: Failed to initialize Ollama embedding model '{embedding_model_name}': {e}.")
             raise e
@@ -78,21 +75,12 @@ class ChunkingFlow(Flow[ChunkingState]):
             self.llm.generate_content("ping")
         except Exception as e:
             flow_logger.error(f"FATAL: Failed to initialize Gemini LLM: {e}")
-            # --- START FIX: Removed call to the non-existent UILogger ---
-            # UILogger().log(('ERROR', f"Failed to initialize Gemini LLM: {e}. Check API key.", "Critical Error"))
-            # --- END FIX ---
             raise e
             
         flow_logger.info("--- New ChunkingFlow Session Initialized ---")
 
-    # ... The rest of the file (create_chunks, summarize_chunks, etc.) remains unchanged ...
     @start()
     def create_chunks(self):
-        if not self.state.text_to_ingest:
-            UILogger().log(('ERROR', "No text was provided to process.", "Critical Error"))
-            self.flow_should_end = True
-            return
-
         ingestion_id = hashlib.sha256(self.state.text_to_ingest.encode()).hexdigest()
         self.audit_logger.start_session(ingestion_id)
         
@@ -130,12 +118,20 @@ class ChunkingFlow(Flow[ChunkingState]):
         chunks_to_process = {f"Child Chunk {i+1}": chunk for i, chunk in enumerate(self.state.child_chunks)}
         for name, chunk_text in chunks_to_process.items():
             if not chunk_text or not chunk_text.strip(): continue
+            
+            # --- START CHANGE: Set active chunk context ---
+            self.audit_logger.set_active_chunk(name)
             self.audit_logger.log(('NOTE', f"--- Starting Tags Crew for '{name}' ---", "Crew Execution"))
+            
             tags_crew_builder = TagsCrew(audit_logger=self.audit_logger, db_client=self.db_client)
             crew_instance = tags_crew_builder.setup_crew()
             result = crew_instance.kickoff(inputs={"chunk": chunk_text})
             self.state.chunk_tags_results[name] = result
+            
             self.audit_logger.log(('NOTE', f"✅ Tags Crew finished for '{name}'.", "Crew Execution"))
+            # --- END CHANGE ---
+
+        self.audit_logger.set_active_chunk("__global__") # Reset to global context
 
     @listen(generate_smart_tags)
     def extract_actionable_rules(self):
@@ -143,12 +139,20 @@ class ChunkingFlow(Flow[ChunkingState]):
         chunks_to_process = {f"Child Chunk {i+1}": chunk for i, chunk in enumerate(self.state.child_chunks)}
         for name, chunk_text in chunks_to_process.items():
             if not chunk_text or not chunk_text.strip(): continue
+            
+            # --- START CHANGE: Set active chunk context ---
+            self.audit_logger.set_active_chunk(name)
             self.audit_logger.log(('NOTE', f"--- Starting Rule Crew for '{name}' ---", "Crew Execution"))
+
             rule_crew_builder = RuleCrew(audit_logger=self.audit_logger, db_client=self.db_client)
             crew_instance = rule_crew_builder.setup_crew()
             result = crew_instance.kickoff(inputs={"chunk": chunk_text})
             self.state.chunk_rules_results[name] = result
+
             self.audit_logger.log(('NOTE', f"✅ Rule Crew finished for '{name}'.", "Crew Execution"))
+            # --- END CHANGE ---
+
+        self.audit_logger.set_active_chunk("__global__") # Reset to global context
             
     @listen(extract_actionable_rules)
     def ingest_smart_chunks(self):
@@ -158,20 +162,16 @@ class ChunkingFlow(Flow[ChunkingState]):
             chunk_name = f"Child Chunk {i+1}"
             ref_doc_id = hashlib.sha256(chunk_text.encode()).hexdigest()
 
-            # Safely parse crew results to get lists of IDs
             tag_ids, rule_ids = [], []
             
-            # Safely parse tag IDs
             tag_result_obj = self.state.chunk_tags_results.get(chunk_name)
             if hasattr(tag_result_obj, 'raw') and tag_result_obj.raw:
                 try:
-                    # ast.literal_eval can handle dict-like strings that json.loads cannot
                     data_dict = ast.literal_eval(str(tag_result_obj.raw))
                     tag_ids = data_dict.get("tag_ids", [])
                 except (ValueError, SyntaxError, TypeError):
                     self.audit_logger.log(('ERROR', f"Failed to parse dict from tags crew output for {chunk_name}.", "Ingestion Error"))
             
-            # Safely parse rule IDs
             rule_result_obj = self.state.chunk_rules_results.get(chunk_name)
             if hasattr(rule_result_obj, 'raw') and rule_result_obj.raw:
                 try:
@@ -180,16 +180,12 @@ class ChunkingFlow(Flow[ChunkingState]):
                 except (ValueError, SyntaxError, TypeError):
                     self.audit_logger.log(('ERROR', f"Failed to parse dict from rules crew output for {chunk_name}.", "Ingestion Error"))
             
-            # --- START: THE CORRECT SINGLE-ENTRY SOLUTION ---
-            # We serialize the lists of IDs into JSON strings to satisfy the
-            # "flat metadata" constraint of the library.
             metadata = {
                 "ref_doc_id": ref_doc_id,
-                "tag_ids": json.dumps(tag_ids),    # e.g., '["T1", "T2"]'
-                "rule_ids": json.dumps(rule_ids)   # e.g., '["R1"]'
+                "tag_ids": json.dumps(tag_ids),
+                "rule_ids": json.dumps(rule_ids)
             }
             
-            # Create a single document node for the chunk.
             node = Document(text=chunk_text, metadata=metadata, doc_id=ref_doc_id)
             nodes_to_ingest.append(node)
 

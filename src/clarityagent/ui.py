@@ -1,6 +1,3 @@
-# FILE: clarityagent/src/clarityagent/ui.py
-# (This version fixes the 'chromadb' NameError and includes the delete chunk feature)
-
 import streamlit as st
 import threading
 import time
@@ -10,9 +7,10 @@ import os
 import pandas as pd
 import traceback
 import hashlib
-import chromadb # <-- THE CRITICAL FIX: Import is now at the top level
+import chromadb
 from clarityagent.main import ChunkingFlow
 from clarityagent.config import load_config, save_config, get_ollama_models
+from clarityagent.knowledge_graph_view import render_knowledge_graph_tab
 from clarityagent.logger import AuditLogger
 from streamlit_option_menu import option_menu
 
@@ -115,11 +113,11 @@ def run_ui():
     
     crew_structure = discover_crews_and_agents()
     
-    tab_names = ["Process Document", "Clarity Retrieval", "View Smart Chunks", "View Tags", "View Rules", "Audit Logs", "Configuration"]
+    tab_names = ["Process Document", "Clarity Retrieval", "Knowledge Graph", "View Smart Chunks", "View Tags", "View Rules", "Audit Logs", "Configuration"]
     
     selected_tab = option_menu(
         menu_title=None, options=tab_names,
-        icons=['play-circle', 'chat-dots', 'card-text', 'tags', 'rulers', 'archive', 'gear'],
+        icons=['play-circle', 'chat-dots', 'diagram-3', 'card-text', 'tags', 'rulers', 'archive', 'gear'],
         menu_icon="cast", default_index=0, orientation="horizontal",
     )
     
@@ -155,33 +153,54 @@ def run_ui():
             if not log_data:
                 st.info("Waiting for process to start...")
             else:
-                crew_render_order = ['tags_crew', 'rule_crew'] 
-                for crew_name in crew_render_order:
-                    if crew_name in parsed_log:
-                        agents = parsed_log[crew_name]
-                        if any(data["logs"] or data["output"] for data in agents.values()):
-                            st.subheader(f"Crew: {crew_name.replace('_', ' ').title()}")
-                            for agent_role, data in agents.items():
-                                if data["logs"] or data["output"]:
-                                    deliberation_col, output_col = st.columns(2)
-                                    with deliberation_col:
-                                        with st.container(border=True):
-                                            st.markdown(f"**Agent Deliberation:** `{agent_role}`")
-                                            for log_tuple in data["logs"]:
-                                                render_log_entry_ui(log_tuple, is_output=False)
-                                    with output_col:
-                                        with st.container(border=True):
-                                            st.markdown(f"**Agent Final Output:** `{agent_role}`")
-                                            if data["output"]:
-                                                render_log_entry_ui(data["output"], is_output=True)
-                                            else:
-                                                st.info("Waiting for final output...")
-                            st.divider()
+                # --- START: ROBUST RENDERING LOGIC ---
+                # This logic is for INGESTION logs, which have a nested structure.
+                # First, check if the parsed_log has the structure of an ingestion log.
+                global_log_container = parsed_log.get("__global__", {})
+                if isinstance(global_log_container, dict):
+                    global_log_entries = global_log_container.get("__global__", [])
+                    if global_log_entries:
+                        with st.expander("Overall Process Logs", expanded=True):
+                            for log_tuple in global_log_entries:
+                                render_log_entry_ui(log_tuple, is_output=True)
+
+                    for chunk_name, chunk_data in parsed_log.items():
+                        if chunk_name == "__global__":
+                            continue
+                        
+                        with st.expander(f"Workstream for: **{chunk_name}**", expanded=True):
+                            crew_render_order = ['tags_crew', 'rule_crew'] 
+                            for crew_name in crew_render_order:
+                                if crew_name in chunk_data:
+                                    agents = chunk_data[crew_name]
+                                    if any(data["logs"] or data["output"] for data in agents.values()):
+                                        st.subheader(f"Crew: {crew_name.replace('_', ' ').title()}")
+                                        for agent_role, data in agents.items():
+                                            if data["logs"] or data["output"]:
+                                                deliberation_col, output_col = st.columns(2)
+                                                with deliberation_col:
+                                                    with st.container(border=True):
+                                                        st.markdown(f"**Agent Deliberation:** `{agent_role}`")
+                                                        for log_tuple in data["logs"]:
+                                                            render_log_entry_ui(log_tuple, is_output=False)
+                                                with output_col:
+                                                    with st.container(border=True):
+                                                        st.markdown(f"**Agent Final Output:** `{agent_role}`")
+                                                        if data["output"]:
+                                                            render_log_entry_ui(data["output"], is_output=True)
+                                                        else:
+                                                            st.info("Waiting for final output...")
+                                        st.divider()
+                # --- END: ROBUST RENDERING LOGIC ---
+
                 if st.session_state.flow_running and (not log_data or not log_data.get("end_time")):
                     st.info("Processing in progress...")
 
     elif selected_tab == "Clarity Retrieval":
         render_retrieval_tab()
+    
+    elif selected_tab == "Knowledge Graph":
+        render_knowledge_graph_tab()
 
     elif selected_tab == "View Smart Chunks":
         st.header("Final 'Smart Chunks' Database")
@@ -316,62 +335,89 @@ def run_ui():
             
             log_data = load_detailed_log(st.session_state.selected_ingestion_id)
             if log_data:
-                st.subheader(f"Summary for Ingestion ID:")
+                st.subheader(f"Summary for ID:")
                 st.code(log_data['ingestion_id'])
                 
-                st.markdown("---")
-                st.subheader("Tagging Summary")
-                tag_summary = log_data.get("tag_summary", {})
-                c1, c2, c3, c4 = st.columns(4)
-                c1.metric("Tags Created", tag_summary.get('created', 0))
-                c2.metric("Tags Reused", tag_summary.get('reused', 0))
-                c3.metric("Tags Updated", tag_summary.get('updated', 0))
-                c4.metric("Total Tags", tag_summary.get('total', 0))
-                with st.expander("View Final Tag IDs"):
-                    st.json(tag_summary.get('tag_ids', []))
-
-                st.markdown("---")
-                st.subheader("Rule Extraction Summary")
-                rule_summary = log_data.get("rule_summary", {})
-                rc1, rc2, rc3 = st.columns(3)
-                rc1.metric("Rules Created", rule_summary.get('created', 0))
-                rc2.metric("Rules Reused", rule_summary.get('reused', 0))
-                rc3.metric("Total Rules", rule_summary.get('total', 0))
-                with st.expander("View Final Rule IDs"):
-                    st.json(rule_summary.get('rule_ids', []))
-
                 st.divider()
                 st.subheader("Detailed Agent Workstream")
                 
                 _, parsed_log = load_and_parse_live_log(st.session_state.selected_ingestion_id, crew_structure)
-                
-                crew_render_order = ['tags_crew', 'rule_crew'] 
-                for crew_name in crew_render_order:
-                    if crew_name in parsed_log:
-                        agents = parsed_log[crew_name]
-                        if any(data["logs"] or data["output"] for data in agents.values()):
-                            st.subheader(f"Crew: {crew_name.replace('_', ' ').title()}")
-                            for agent_role, data in agents.items():
-                                if data["logs"] or data["output"]:
-                                    deliberation_col, output_col = st.columns(2)
-                                    with deliberation_col:
-                                        with st.container(border=True):
-                                            st.markdown(f"**Agent Deliberation:** `{agent_role}`")
-                                            for log_tuple in data["logs"]:
-                                                render_log_entry_ui(log_tuple, is_output=False)
-                                    with output_col:
-                                        with st.container(border=True):
-                                            st.markdown(f"**Agent Final Output:** `{agent_role}`")
-                                            if data["output"]:
-                                                render_log_entry_ui(data["output"], is_output=True)
-                                            else:
-                                                st.info("No final output recorded.")
-                            st.divider()
+
+                is_retrieval_log = "log_entries" in log_data
+
+                if is_retrieval_log:
+                    crew_render_order = ['retrieval_crew'] 
+                    for crew_name in crew_render_order:
+                         if crew_name in parsed_log:
+                            agents = parsed_log[crew_name]
+                            if any(data["logs"] or data["output"] for data in agents.values()):
+                                for agent_role, data in agents.items():
+                                    if data["logs"] or data["output"]:
+                                        deliberation_col, output_col = st.columns(2)
+                                        with deliberation_col:
+                                            with st.container(border=True):
+                                                st.markdown(f"**Agent Deliberation:** `{agent_role}`")
+                                                for log_tuple in data["logs"]: render_log_entry_ui(log_tuple, is_output=False)
+                                        with output_col:
+                                            with st.container(border=True):
+                                                st.markdown(f"**Agent Final Output:** `{agent_role}`")
+                                                if data["output"]: render_log_entry_ui(data["output"], is_output=True)
+                                                else: st.info("Waiting for final output...")
+                                st.divider()
+                else:
+                    global_log_container = parsed_log.get("__global__", {})
+                    if "__global__" in global_log_container:
+                        global_log_entries = global_log_container.get("__global__", [])
+                        if global_log_entries:
+                            with st.expander("Overall Process Logs", expanded=True):
+                                for log_tuple in global_log_entries: render_log_entry_ui(log_tuple, is_output=True)
+
+                    for chunk_name, chunk_data in parsed_log.items():
+                        if chunk_name == "__global__": continue
+                        with st.expander(f"Workstream for: **{chunk_name}**", expanded=True):
+                            crew_render_order = ['tags_crew', 'rule_crew'] 
+                            for crew_name in crew_render_order:
+                                if crew_name in chunk_data:
+                                    agents = chunk_data[crew_name]
+                                    if any(data["logs"] or data["output"] for data in agents.values()):
+                                        st.subheader(f"Crew: {crew_name.replace('_', ' ').title()}")
+                                        for agent_role, data in agents.items():
+                                            if data["logs"] or data["output"]:
+                                                deliberation_col, output_col = st.columns(2)
+                                                with deliberation_col:
+                                                    with st.container(border=True):
+                                                        st.markdown(f"**Agent Deliberation:** `{agent_role}`")
+                                                        for log_tuple in data["logs"]: render_log_entry_ui(log_tuple, is_output=False)
+                                                with output_col:
+                                                    with st.container(border=True):
+                                                        st.markdown(f"**Agent Final Output:** `{agent_role}`")
+                                                        if data["output"]: render_log_entry_ui(data["output"], is_output=True)
+                                                        else: st.info("No final output recorded.")
+                                        st.divider()
             else:
                 st.warning("Could not load log data for this session.")
         else:
             st.info("This table shows a history of all processed documents.")
-            if st.button("Refresh Log Index"): st.cache_data.clear(); st.rerun()
+            
+            # --- START: ADDED CLEAR BUTTON ---
+            col1, col2 = st.columns([1, 6])
+            with col1:
+                if st.button("Refresh Index"): 
+                    st.cache_data.clear()
+                    st.rerun()
+            with col2:
+                if st.button("Clear All Audit Logs", type="primary"):
+                    if os.path.exists(INDEX_FILE):
+                        os.remove(INDEX_FILE)
+                    for filename in os.listdir(LOG_DIR):
+                        if filename.endswith(".json"):
+                            os.remove(os.path.join(LOG_DIR, filename))
+                    st.cache_data.clear()
+                    st.success("All audit logs and the index have been cleared.")
+                    time.sleep(1)
+                    st.rerun()
+            # --- END: ADDED CLEAR BUTTON ---
+            
             audit_df = load_audit_index()
             if not audit_df.empty:
                 header_cols = st.columns([2, 1.5, 1, 1.5, 1.5, 1])

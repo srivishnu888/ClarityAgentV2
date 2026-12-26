@@ -1,5 +1,3 @@
-# FILE: clarityagent/src/clarityagent/tools/tag_management_tool.py
-
 import uuid
 import json
 import logging
@@ -16,6 +14,8 @@ from llama_index.core.schema import TextNode, NodeWithScore
 from llama_index.vector_stores.chroma import ChromaVectorStore
 from llama_index.llms.ollama import Ollama
 from llama_index.embeddings.ollama import OllamaEmbedding
+from llama_index.core.embeddings import BaseEmbedding
+from scipy.spatial.distance import cosine
 
 logging.basicConfig(filename='tag_manager_audit.log', level=logging.INFO, format='%(asctime)s - %(levelname)s - %(message)s', filemode='w')
 file_logger = logging.getLogger(__name__)
@@ -56,6 +56,20 @@ class TagManagementTool(BaseTool):
         # Configure query engine to return similarity scores
         self.query_engine = self.index.as_query_engine(similarity_top_k=1, include_similarity=True)
 
+    def _get_embedding_similarity(self, text1: str, text2: str) -> float:
+        """Calculates cosine similarity between two texts using the configured Ollama embedding model."""
+        try:
+            embed_model: BaseEmbedding = LlamaSettings.embed_model
+            embedding1 = embed_model.get_text_embedding(text1)
+            embedding2 = embed_model.get_text_embedding(text2)
+            # Cosine similarity is 1 minus cosine distance
+            similarity = 1 - cosine(embedding1, embedding2)
+            return float(similarity)
+        except Exception as e:
+            self.audit_logger.log(('ERROR', f"Failed to calculate embedding similarity: {e}", "Embedding Error"))
+            file_logger.error(f"Failed to calculate embedding similarity: {e}")
+            return 0.0
+
     def _merge_tags_with_llm(self, candidate_tag: SourcedTag, existing_node: NodeWithScore) -> Dict[str, str]:
         """Uses an LLM to merge a candidate tag and an existing tag into a single, canonical tag."""
         
@@ -67,7 +81,7 @@ You are a Master Taxonomist responsible for consolidating duplicate tags. You ha
 
 **Guiding Principles:**
 1.  **Create a Canonical Name:** The merged name should be concise and follow a `NOUN_VERB` or `GOAL_ACTION` format (e.g., `RISK_MITIGATE`, `PRODUCT_UNDERSTAND`).
-2.  **Synthesize a Comprehensive Purpose:** The merged purpose should be a single, clear sentence that combines the core intent of both original purposes. It should be broad enough to cover both but not so broad that it loses meaning.
+2.  **Synthesize a Comprehensive Purpose:** The merged purpose should be a single, clear detailed enhanced sentence that combines the core intent of both original purposes. It should be broad enough to cover both but not so broad that it loses meaning.
 
 **Input Tags:**
 - **Candidate Tag:**
@@ -138,8 +152,23 @@ Respond ONLY with a single, clean JSON object. Do not add any conversational tex
             is_handled = False
             if search_result and search_result.source_nodes:
                 top_node = search_result.source_nodes[0]
-                similarity_score = top_node.score
-                self.audit_logger.log(('NOTE', f"Vector search found top match with score: {similarity_score:.4f}", "Vector Search"))
+                
+                # 1. Calculate similarity score using the new function
+                similarity_score = self._get_embedding_similarity(tag.tag_purpose, top_node.get_content())
+
+                # 2. Log the comparison details to the UI
+                comparison_log = {
+                    "candidate_tag": {
+                        "name": tag.tag_name,
+                        "purpose": tag.tag_purpose
+                    },
+                    "existing_tag": {
+                        "name": top_node.metadata.get("tag_name", "N/A"),
+                        "purpose": top_node.get_content()
+                    },
+                    "similarity_score": f"{similarity_score:.4f}",
+                }
+                self.audit_logger.log(('NOTE', comparison_log, "Similarity Comparison"))
                 
                 if similarity_score > SIMILARITY_THRESHOLD:
                     existing_tag_id = top_node.node_id
@@ -159,19 +188,19 @@ Respond ONLY with a single, clean JSON object. Do not add any conversational tex
                         # Perform update by deleting old and inserting new with same ID
                         self.db_collection.delete(ids=[existing_tag_id])
                         updated_node = TextNode(text=merged_purpose, id_=existing_tag_id, metadata=original_metadata)
-                        self.index.insert_nodes([updated_node])
+                        self.index.insert_nodes([updated_node])	
                         
-                        log_detail = { 
+                        # 3. Log the update action details to the UI
+                        update_log_detail = { 
                             "action": "Merged & Updated", 
                             "updated_tag_id": existing_tag_id, 
-                            "similarity_score": f"{similarity_score:.4f}",
-                            "candidate_purpose": tag.tag_purpose, 
-                            "merged_purpose": merged_purpose,
-                            "merged_name": merged_name
+                            "updated_name": merged_name,
+                            "updated_purpose": merged_purpose
                         }
-                        self.audit_logger.log(('OUTPUT', log_detail, "✅ Decision: Merge & Update"))
+                        self.audit_logger.log(('OUTPUT', update_log_detail, "✅ Decision: Tag Updated"))
+                        
                         file_logger.info(f"ACTION: UPDATE. ID: {existing_tag_id}. Score: {similarity_score:.4f}")
-                        updated_tags_details.append(log_detail)
+                        updated_tags_details.append(update_log_detail)
                         final_tag_ids.append(existing_tag_id)
                         is_handled = True
 

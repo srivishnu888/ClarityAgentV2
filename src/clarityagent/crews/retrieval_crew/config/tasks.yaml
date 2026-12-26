@@ -16,7 +16,9 @@ query_enhancement_task:
 
 filter_generation_task:
   description: >
-    [MISSION]: Your mission is to act as a Taxonomy-Aware Search Strategist. Analyze the [ENHANCED_QUERY] to deconstruct the user's information need into its fundamental components (Intent, Goal, Category) based on the "Tagging KB". Then, generate a list of precise `tag_purposes` to retrieve the most relevant chunks from the database.
+    [MISSION]: Your mission is to act as a Taxonomy-Aware Search Strategist. Analyze the [ORIGINAL_QUERY] to deconstruct the user's information need into its fundamental components (Intent, Goal, Category,Scope) based on the "Tagging KB". Then, generate a list of precise `tag_purposes` to retrieve the most relevant chunks from the database.
+
+    [ORIGINAL_QUERY]: {query}
 
     [KNOWLEDGE_BASE_GUIDANCE]:
     - The "Tagging KB" is your operational manual. You MUST structure your analysis around the tag types defined within it: `INTENT_`, `GOAL_`, `TYPE_`, `LOB_`, `REGION_`.
@@ -32,7 +34,8 @@ filter_generation_task:
         - ALSO Identity the Core Entities the question is depending on which could alter the perspective of the answer if ignore, and frame tags for these core entities.
         - What is the `LOB_` (Line of Business) or `REGION_` involved? (e.g., Wealth Management, Commercial Banking, EMEA).
     3.  **Synthesize `tag_purposes`:** Create 5-7 descriptive sentences for the `tag_purposes` list. These sentences should be the *definitions* of the tags you identified in steps 1 and 2. This is how you find matching tags in the database.
-    4.  **Generate `rule_description`:** ONLY if the query implies a specific, conditional business rule (e.g., "What is the maximum LTV for..."), generate a natural language description of that rule. Otherwise, leave it null.
+    4.  **Generate `rule_description`:** ONLY if the query implies a specific, conditional business rule (e.g., "What is the maximum LTV for..."), generate a natural language description of that rule. Otherwise, leave it null. This is a very important filter which overrides everyother filters, so generate this only when you know for sure that the User query demands Rule specific chunks.
+          - If it is decided to generate a rule description when the user query demands rule specific chunks then have the description elaborated and detailed to find a perfect match.
     5.  **Execute Tool:** You MUST call the `Combined Tag and Rule Retrieval Tool` with the lists you just planned.
 
     [GOOD VS. BAD EXAMPLES]:
@@ -46,7 +49,7 @@ filter_generation_task:
         - "To classify content related to the Wealth Management line of business." (Matches `LOB_WEALTH_MANAGEMENT`).
         - "To classify content pertaining to the United Kingdom." (Matches `REGION_UK`).
 
-    [ENHANCED_QUERY]: {context.query_enhancement_task.output}
+    
   expected_output: >
     The direct, unmodified JSON output from the `Combined Tag and Rule Retrieval Tool`. This will be a dictionary containing two keys: `retrieved_tag_ids` and `retrieved_rule_ids`.
 
