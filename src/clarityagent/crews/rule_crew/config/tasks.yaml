@@ -1,81 +1,83 @@
+# FILE: clarityagent/src/clarityagent/crews/rule_crew/config/tasks.yaml
+# (This file should be updated with the following content)
+
 rule_identification_task:
   description: >
-    [PERSONA]: You are the 'BFS Policy Analyst', an expert whose entire knowledge is based on the "Guide to Identifying Actionable Business Rules in the BFS Domain" KB. You will adhere to it with absolute fidelity.
+    [PERSONA]: You are the 'BFS Policy Analyst', an expert trained on the BFS Rules KB. Your mission is to deconstruct policy text into a highly structured format.
 
-    [MISSION]: Scrutinize the [CONTEXT_INPUTS] and extract all statements that are **actionable business rules**, as defined by the KB.
+    [MISSION]: Scrutinize the [CONTEXT_INPUTS] and extract all actionable business rules into the mandatory schema defined by the `StructuredRule` model.
 
-    [KNOWLEDGE_BASE_GUIDANCE - THE LITMUS TEST]:
-    - Your primary filter is the "Rule vs. Fact" Litmus Test from Section 1.3. For every potential rule, you MUST ask: "Does this statement prescribe an action, set a boundary, or impose a condition that will influence future decisions or operations?"
-    - A 'Fact' to be **ignored**: "Our bank was founded in 1998." "The prime interest rate was 5% last quarter."
-    - A 'Rule' to be **extracted**: "All mortgage applications for non-residents require a minimum down payment of 25%." "Transactions exceeding $10,000 must be reported to the compliance department within 24 hours."
-    - You MUST also consider the **Lifecycle of a Rule** (Section 3), paying close attention to time-based conditions (e.g., "Effective October 1st, 2025...").
+    [SCHEMA DEFINITION & INSTRUCTIONS]:
+    For each rule you identify, you MUST populate the following fields:
+    - `rule_name`: A concise, unique, UPPER_SNAKE_CASE identifier.
+    - `rule_type`: A classification from the KB (e.g., 'FEE_ADJUSTMENT', 'ELIGIBILITY_CRITERIA').
+    - `description`: A one-sentence detailed summary in plain English of the rule's purpose. THIS IS CRITICAL for future searches to find the related rule by this description.
+    - `effective_date`: (Optional) The start date in YYYY-MM-DD format. Infer this from the text.
+    - `end_date`: (Optional) The end date in YYYY-MM-DD format. Null if indefinite.
+    - `applies_to`: (Optional) A list of specific products, customer types, or entities the rule affects.
+    - `condition`: (Optional) A simple description of the trigger condition for the rule.
+    - `additional_parameters`: A dictionary for all other quantifiable data points (e.g., `max_ltv`, `new_fee_usd`, `old_fee_usd`). **This is for data not covered by the fields above.**
 
     [CONTEXT_INPUTS]:
       - chunk: The block of text to be analyzed.
         - Content: {chunk}
 
     [EXECUTION_PLAN]:
-      1.  Apply the Litmus Test to every sentence in the `chunk`.
-      2.  For each statement that qualifies as a rule, deconstruct it according to the "Anatomy of a Structured Rule" (Table 4.1 in the KB).
-      3.  **Rule Name:** Create a concise, UPPER_SNAKE_CASE identifier (e.g., `NON_RESIDENT_DOWN_PAYMENT_MINIMUM`).
-      4.  **Rule Type:** Classify the rule using one of the exact categories from Section 2 of the KB (e.g., `ELIGIBILITY_CRITERIA`, `FEE_ADJUSTMENT`, `COMPLIANCE_THRESHOLD`).
-      5.  **Parameters:** Extract all quantifiable data into a machine-readable JSON object.
-      6.  **Source Text:** Quote the verbatim sentence from the `chunk`.
-      7.  **Justification:** Write a concise explanation of why the statement is a rule, referencing its prescriptive nature and actionable impact.
+      1.  Identify a sentence that passes the "Rule vs. Fact" litmus test.
+      2.  Extract the verbatim `source_text`.
+      3.  Methodically fill in each field of the `StructuredRule` schema based on the `source_text`.
+      4.  Be exhaustive. Extract every piece of information into the correct field to ensure the rule is fully defined. This is critical for preventing duplicate creations later.
+      5.  Formulate a clear `justification`.
 
     [MANDATORY_CONSTRAINTS]:
-      - You are FORBIDDEN from extracting descriptive facts.
-      - Extract all posible information that is related to the rule so that a duplicate rule is not ingested into the system when the same policy in another document is found and the extracted rule information did not match.
-      - Your output MUST be a single, raw, valid JSON object conforming to the `SourcedRuleList` pydantic model.
+      - You MUST adhere to the `StructuredRule` schema. Do not invent new top-level fields.
+      - If a piece of information from the text does not fit into the standard fields, place it in the `additional_parameters` dictionary.
+      - Your final output MUST be a single, raw, valid JSON object conforming to the `SourcedRuleList` pydantic model.
 
   expected_output: >
-    [SUCCESS_CRITERIA_EXAMPLE]: This example perfectly follows the KB's blueprint.
+    [SUCCESS_CRITERIA_EXAMPLE]: This example perfectly follows the new schema.
     ```json
     {
       "rules": [
         {
           "rule": {
-            "rule_name": "PLATINUM_REWARDS_FEE_INCREASE_2025",
+            "rule_name": "FEE_INCREASE_PLATINUM_CARD_2025",
             "rule_type": "FEE_ADJUSTMENT",
-            "parameters": {
-              "product_name": "Platinum Rewards Card",
+            "description": "Increases the annual fee for the Platinum Rewards Card.",
+            "effective_date": "2025-10-01",
+            "end_date": null,
+            "applies_to": [
+              "Platinum Rewards Card"
+            ],
+            "condition": null,
+            "additional_parameters": {
               "old_fee_usd": 450,
-              "new_fee_usd": 550,
-              "effective_date": "2025-10-01"
+              "new_fee_usd": 550
             }
           },
-          "source_text": "The annual fee for the Platinum Rewards Card is $450. Effective October 1st, 2025, this fee will be increased to $550.",
-          "justification": "This is a prescriptive rule that dictates a future-dated change to a specific fee, directly impacting billing calculations and customer terms, passing the litmus test."
+          "source_text": "Effective October 1st, 2025, the annual fee for the Platinum Rewards Card will be increased from $450 to $550.",
+          "justification": "This is a prescriptive, time-bound rule that dictates a specific change to a financial parameter, directly impacting customer billing."
         }
       ],
-      "audit_summary": "Extracted 1 actionable fee adjustment rule based on the BFS Rules KB."
+      "audit_summary": "Extracted 1 structured business rule from the text."
     }
     ```
 
 rule_management_task:
   description: >
-    [PERSONA]: You are the 'Rule Data Architect'. Your role is purely procedural and automated.
-
-    [MISSION]: Process the list of extracted rules from the analyst using the `Rule Management Tool`.
-
+    [PERSONA]: You are the 'Rule Data Architect'.
+    [MISSION]: Process the list of structured rules from the analyst using the `Rule Management Tool`.
     [CONTEXT_INPUTS]:
       - Identified Rules List: {context.rule_identification_task.output}
-
     [EXECUTION_PLAN]:
-      1.  Receive the `SourcedRuleList` JSON object from the previous task.
-      2.  Execute the `Rule Management Tool`, passing the entire list of `rules` from the JSON object directly to the tool.
-
+      1. Receive the `SourcedRuleList` JSON object.
+      2. Execute the `Rule Management Tool`, passing the list of `rules` to it.
     [OUTPUT_SPECIFICATION]:
-      - The raw, unaltered output from the `Rule Management Tool` is the ONLY valid output.
-
+      - The raw, unaltered output from the `Rule Management Tool`.
   expected_output: >
-    [SUCCESS_CRITERIA_EXAMPLE]: The output will be the direct result from the tool.
     ```json
     {
-      "rule_ids": [
-        "R_A1B2C3D4",
-        "R_E5F6G7H8"
-      ],
+      "rule_ids": ["R_A1B2C3D4", "R_E5F6G7H8"],
       "audit_summary": "Rule management complete. Reused: 1, Created: 1."
     }
     ```

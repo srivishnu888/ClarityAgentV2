@@ -1,5 +1,4 @@
 # FILE: clarityagent/src/clarityagent/logger.py
-# (This is the complete, final version of the file with the ImportError fix)
 
 import threading
 import os
@@ -7,9 +6,8 @@ import json
 import re
 from datetime import datetime
 from typing import Dict, Any, List, Tuple
-# --- START CHANGE: Import BaseModel for type checking, remove incorrect CrewOutput import ---
 from pydantic import BaseModel
-# --- END CHANGE ---
+import ast
 
 class AuditLogger:
     _instance = None
@@ -39,9 +37,7 @@ class AuditLogger:
             session_log_path = os.path.join(self.LOG_DIR, f"{self.current_session_data['ingestion_id']}.json")
             with open(session_log_path, 'w', encoding='utf-8') as f:
                 json.dump(self.current_session_data, f, indent=2)
-  
 
-    # --- START CHANGE: Smarter log content serialization without the faulty import ---
     def log(self, log_tuple: Tuple[str, Any, str]):
         """Adds a log entry and immediately saves the file, ensuring content is serializable."""
         if self.current_session_data:
@@ -56,20 +52,23 @@ class AuditLogger:
             self._save_log()
 
     def _parse_crew_result(self, result: Any) -> Dict:
-        # This function handles content that might already be a dict or a string
+        """
+        Robustly parses a dictionary from a crew's raw output.
+        """
         if isinstance(result, dict):
             return result
         
-        raw_str = str(result)
+        raw_str = getattr(result, 'raw', str(result))
+
         try:
-            start_index = raw_str.find('{'); end_index = raw_str.rfind('}')
-            if start_index != -1 and end_index > start_index:
-                json_str = raw_str[start_index : end_index + 1]
-                return json.loads(json_str)
-            return {"audit_summary": raw_str}
-        except (json.JSONDecodeError, TypeError):
+            # ast.literal_eval is safer than eval and can parse Python dicts from strings
+            return ast.literal_eval(raw_str)
+        except (ValueError, SyntaxError):
+            # Fallback for plain strings or malformed dicts
             return {"audit_summary": raw_str}
 
+    # --- START: THE FIX ---
+    # This function is now simplified and more robust.
     def end_session(self, final_state: Any):
         if not self.current_session_data: return
         end_time = datetime.now()
@@ -77,43 +76,65 @@ class AuditLogger:
         self.current_session_data["end_time"] = end_time.isoformat()
         self.current_session_data["processing_time_seconds"] = round((end_time - start_time).total_seconds(), 2)
         
+        # Helper function to safely extract numbers from summary strings
+        def extract_count(summary_str: str, key: str) -> int:
+            match = re.search(rf'{key}:\s*(\d+)', summary_str, re.IGNORECASE)
+            return int(match.group(1)) if match else 0
+
+        # Process Tagging Summary
         tag_summary = {"created": 0, "reused": 0, "updated": 0, "tag_ids": []}
         if final_state and hasattr(final_state, 'chunk_tags_results'):
+            all_tag_ids = []
             for crew_result in final_state.chunk_tags_results.values():
                 tool_output = self._parse_crew_result(crew_result)
+                
+                # Get IDs from the list
                 ids = tool_output.get("tag_ids", [])
-                if isinstance(ids, list): tag_summary["tag_ids"].extend(ids)
+                if isinstance(ids, list):
+                    all_tag_ids.extend(ids)
+                
+                # Get counts from the summary string
                 summary_str = tool_output.get("audit_summary", "")
                 if summary_str:
-                    created = re.search(r'Created:\s*(\d+)', summary_str); reused = re.search(r'Reused:\s*(\d+)', summary_str); updated = re.search(r'Updated:\s*(\d+)', summary_str)
-                    if created: tag_summary["created"] += int(created.group(1))
-                    if reused: tag_summary["reused"] += int(reused.group(1))
-                    if updated: tag_summary["updated"] += int(updated.group(1))
-        tag_summary["total"] = len(set(tag_summary["tag_ids"]))
+                    tag_summary["created"] += extract_count(summary_str, 'Created')
+                    tag_summary["reused"] += extract_count(summary_str, 'Reused')
+                    tag_summary["updated"] += extract_count(summary_str, 'Updated')
+            
+            tag_summary["tag_ids"] = list(set(all_tag_ids))
+            tag_summary["total"] = len(tag_summary["tag_ids"])
+        
         self.current_session_data["tag_summary"] = tag_summary
 
+        # Process Rule Summary
         rule_summary = {"created": 0, "reused": 0, "updated": 0, "rule_ids": []}
         if final_state and hasattr(final_state, 'chunk_rules_results'):
+            all_rule_ids = []
             for crew_result in final_state.chunk_rules_results.values():
                 tool_output = self._parse_crew_result(crew_result)
+
                 ids = tool_output.get("rule_ids", [])
-                if isinstance(ids, list): rule_summary["rule_ids"].extend(ids)
+                if isinstance(ids, list):
+                    all_rule_ids.extend(ids)
+                    
                 summary_str = tool_output.get("audit_summary", "")
                 if summary_str:
-                    created = re.search(r'Created:\s*(\d+)', summary_str); reused = re.search(r'Reused:\s*(\d+)', summary_str); updated = re.search(r'Updated:\s*(\d+)', summary_str)
-                    if created: rule_summary["created"] += int(created.group(1))
-                    if reused: rule_summary["reused"] += int(reused.group(1))
-                    if updated: rule_summary["updated"] += int(updated.group(1))
-        rule_summary["total"] = len(set(rule_summary["rule_ids"]))
+                    rule_summary["created"] += extract_count(summary_str, 'Created')
+                    rule_summary["reused"] += extract_count(summary_str, 'Reused')
+                    # Note: Rule summary does not have 'updated' based on your tool's output
+            
+            rule_summary["rule_ids"] = list(set(all_rule_ids))
+            rule_summary["total"] = len(rule_summary["rule_ids"])
+        
         self.current_session_data["rule_summary"] = rule_summary
 
-        self._save_log() # Save the final state
+        self._save_log()
         self._update_index()
         self.current_session_data = None
+    # --- END: THE FIX ---
         
     def _update_index(self):
         try:
-            with open(self.INDEX_FILE, 'r') as f: index_data = json.load(f)
+            with open(self.INDEX_FILE, 'r', encoding='utf-8') as f: index_data = json.load(f)
         except (FileNotFoundError, json.JSONDecodeError): index_data = []
         
         session_metadata = {
@@ -128,4 +149,4 @@ class AuditLogger:
         index_data.append(session_metadata)
         index_data.sort(key=lambda x: x['start_time'], reverse=True)
 
-        with open(self.INDEX_FILE, 'w') as f: json.dump(index_data, f, indent=2)
+        with open(self.INDEX_FILE, 'w', encoding='utf-8') as f: json.dump(index_data, f, indent=2)

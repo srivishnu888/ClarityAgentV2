@@ -1,5 +1,5 @@
 # FILE: clarityagent/src/clarityagent/ui.py
-# (This is the complete, final version of the file)
+# (This is the complete, final version with the robust re-attachment logic)
 
 import streamlit as st
 import threading
@@ -13,124 +13,21 @@ import hashlib
 from clarityagent.main import ChunkingFlow
 from clarityagent.config import load_config, save_config, get_ollama_models
 from clarityagent.logger import AuditLogger
+from streamlit_option_menu import option_menu
+
+from clarityagent.retrieval_ui_logic import render_retrieval_tab
+from clarityagent.ui_utils import (
+    discover_crews_and_agents,
+    load_and_parse_live_log,
+    render_log_entry_ui,
+    LOG_DIR,
+    CREWS_DIR
+)
 
 # --- UI Constants ---
 st.set_page_config(layout="wide", page_title="ClarityAgent RAG System")
-LOG_DIR = "logs"
 INDEX_FILE = os.path.join(LOG_DIR, "audit_index.json")
-CREWS_DIR = os.path.join("src", "clarityagent", "crews")
 PROCESS_STATUS_FILE = "process_status.json"
-
-# --- Helper Functions for the UI ---
-
-@st.cache_data(ttl=600)
-def discover_crews_and_agents():
-    """Scans the crews directory to build a data structure of crews and their agents."""
-    structure = {}
-    if not os.path.exists(CREWS_DIR):
-        st.error(f"Crews directory not found at: {os.path.abspath(CREWS_DIR)}")
-        return structure
-    for crew_name in os.listdir(CREWS_DIR):
-        crew_path = os.path.join(CREWS_DIR, crew_name)
-        if os.path.isdir(crew_path):
-            agents_file = os.path.join(crew_path, 'config', 'agents.yaml')
-            if os.path.exists(agents_file):
-                try:
-                    with open(agents_file, 'r') as f:
-                        agents_config = yaml.safe_load(f)
-                        if agents_config:
-                            agent_roles = [agent_data['role'] for agent_data in agents_config.values()]
-                            structure[crew_name] = agent_roles
-                except Exception as e:
-                    st.error(f"Error parsing {agents_file}: {e}")
-    return structure
-
-def load_and_parse_live_log(ingestion_id, crew_structure):
-    """Loads the live JSON log and parses it into a nested dict for the UI."""
-    log_file = os.path.join(LOG_DIR, f"{ingestion_id}.json")
-    if not os.path.exists(log_file):
-        return None, {}
-    try:
-        with open(log_file, 'r') as f:
-            log_data = json.load(f)
-    except (json.JSONDecodeError, FileNotFoundError):
-        return None, {}
-    parsed_log = {crew: {agent: {"logs": [], "output": None} for agent in agents} for crew, agents in crew_structure.items()}
-    current_agent_role = None
-    for log_type, content, title in log_data.get("log_entries", []):
-        if "Agent Assigned:" in title:
-            current_agent_role = title.replace("Agent Assigned:", "").strip()
-        if current_agent_role:
-            for crew, agents in crew_structure.items():
-                if current_agent_role in agents:
-                    if "Final Answer:" in title:
-                        parsed_log[crew][current_agent_role]["output"] = (log_type, content, title)
-                    else:
-                        parsed_log[crew][current_agent_role]["logs"].append((log_type, content, title))
-                    break
-    return log_data, parsed_log
-
-def render_log_entry_ui(log_tuple, is_output=False):
-    """
-    Renders a single log entry.
-    - For outputs, it displays formatted, color-coded YAML.
-    - For deliberation, it uses collapsible expanders with st.json.
-    """
-    log_type, content, title = log_tuple
-    icon = "📝" if log_type == "PLAN" else "✅" if log_type == "OUTPUT" else "ℹ️" if log_type == "NOTE" else "❌"
-    
-    parsed_content = content
-    is_complex = isinstance(content, (dict, list))
-    
-    # If content is a string, try to parse it into a complex type
-    if not is_complex and isinstance(content, str):
-        try:
-            maybe_parsed = json.loads(content)
-            if isinstance(maybe_parsed, (dict, list)):
-                parsed_content = maybe_parsed
-                is_complex = True
-        except (json.JSONDecodeError, TypeError):
-            pass # Keep it as a string if parsing fails
-
-    if is_output:
-        # For the right-hand column, always show the content directly
-        if is_complex:
-            yaml_output = yaml.dump(parsed_content, indent=2, sort_keys=False, allow_unicode=True)
-            st.code(yaml_output, language='yaml')
-        else:
-            st.code(str(parsed_content), language="text")
-    else:
-        # For the left-hand column, use an expander
-        with st.expander(f"**{icon} {title}**"):
-            if is_complex:
-                st.json(parsed_content)
-            else:
-                st.code(str(parsed_content), language="text")
-
-def run_clarity_flow_thread(user_text: str, ingestion_id: str):
-    """
-    Wrapper function to run the crew kickoff in a thread.
-    Manages a global status file to allow the UI to reconnect on refresh.
-    """
-    audit_logger = AuditLogger()
-    try:
-        # 1. Announce that this process is running globally
-        with open(PROCESS_STATUS_FILE, 'w') as f:
-            json.dump({"current_ingestion_id": ingestion_id}, f)
-        
-        # 2. Run the main process
-        audit_logger.start_session(ingestion_id)
-        flow_instance = ChunkingFlow()
-        st.session_state.last_run_state = flow_instance.kickoff(inputs={'text_to_ingest': user_text})
-    except Exception:
-        tb_str = traceback.format_exc()
-        audit_logger.log(('ERROR', f"A critical error occurred:\n{tb_str}", "Flow Execution Failed"))
-    finally:
-        # 3. Finalize the logs, which writes the end_time
-        audit_logger.end_session(st.session_state.get('last_run_state'))
-        # 4. Announce that no process is running globally
-        with open(PROCESS_STATUS_FILE, 'w') as f:
-            json.dump({}, f)
 
 @st.cache_data(ttl=30)
 def load_audit_index():
@@ -158,42 +55,76 @@ def load_detailed_log(ingestion_id: str):
     if not os.path.exists(log_file): return None
     with open(log_file, 'r') as f: return json.load(f)
 
+def run_clarity_flow_thread(user_text: str, ingestion_id: str):
+    audit_logger = AuditLogger()
+    try:
+        with open(PROCESS_STATUS_FILE, 'w') as f:
+            json.dump({"current_ingestion_id": ingestion_id}, f)
+        flow_instance = ChunkingFlow()
+        st.session_state.last_run_state = flow_instance.kickoff(inputs={'text_to_ingest': user_text})
+    except Exception:
+        tb_str = traceback.format_exc()
+        if not audit_logger.current_session_data:
+             audit_logger.start_session(ingestion_id)
+        audit_logger.log(('ERROR', f"A critical error occurred:\n{tb_str}", "Flow Execution Failed"))
+    finally:
+        if audit_logger.current_session_data:
+            audit_logger.end_session(st.session_state.get('last_run_state'))
+        with open(PROCESS_STATUS_FILE, 'w') as f:
+            json.dump({}, f)
+
 def run_ui():
     st.title("ClarityAgent RAG System")
-
-    if 'active_tab' not in st.session_state:
-        st.session_state.active_tab = "Process Document"
     
+    # --- START: ROBUST INITIALIZATION LOGIC ---
     if 'initialized' not in st.session_state:
-        try:
-            if os.path.exists(PROCESS_STATUS_FILE):
+        st.session_state.flow_running = False
+        st.session_state.ingestion_id = None
+        
+        if os.path.exists(PROCESS_STATUS_FILE):
+            try:
                 with open(PROCESS_STATUS_FILE, 'r') as f:
                     status = json.load(f)
                     ingestion_id = status.get("current_ingestion_id")
                     if ingestion_id:
-                        st.session_state.flow_running = True
-                        st.session_state.ingestion_id = ingestion_id
-        except (json.JSONDecodeError, FileNotFoundError):
-            pass
-        st.session_state.initialized = True
+                        # Validate if the process is actually finished by checking its log file
+                        log_file_path = os.path.join(LOG_DIR, f"{ingestion_id}.json")
+                        is_finished = False
+                        if os.path.exists(log_file_path):
+                            with open(log_file_path, 'r') as log_f:
+                                log_data = json.load(log_f)
+                                if log_data.get("end_time"):
+                                    is_finished = True
+                        
+                        if not is_finished:
+                            # If not finished, re-attach to the running process
+                            st.session_state.flow_running = True
+                            st.session_state.ingestion_id = ingestion_id
+                        else:
+                            # If it is finished, the status file is stale. Clean it up.
+                            with open(PROCESS_STATUS_FILE, 'w') as f_clean:
+                                json.dump({}, f_clean)
+            except (json.JSONDecodeError, FileNotFoundError):
+                 # If file is corrupt or unreadable, reset state
+                with open(PROCESS_STATUS_FILE, 'w') as f_clean:
+                    json.dump({}, f_clean)
 
-    if 'flow_running' not in st.session_state: st.session_state.flow_running = False
-    if 'ingestion_id' not in st.session_state: st.session_state.ingestion_id = None
+        st.session_state.initialized = True
+    # --- END: ROBUST INITIALIZATION LOGIC ---
+
     if 'selected_ingestion_id' not in st.session_state: st.session_state.selected_ingestion_id = None
     
     crew_structure = discover_crews_and_agents()
-
-    tab_list = ["Process Document", "View Smart Chunks", "View Tags", "View Rules", "Audit Logs", "Configuration"]
-
-    def set_active_tab(tab_name):
-        st.session_state.active_tab = tab_name
-        selected_tab = st.tabs(tab_list)
     
-    process_tab, view_smart_chunks_tab, view_tags_tab, view_rules_tab, audit_log_tab, config_tab = st.tabs([
-        "Process Document", "View Smart Chunks", "View Tags", "View Rules", "Audit Logs", "Configuration"
-    ])
-
-    with process_tab:
+    tab_names = ["Process Document", "Clarity Retrieval", "View Smart Chunks", "View Tags", "View Rules", "Audit Logs", "Configuration"]
+    
+    selected_tab = option_menu(
+        menu_title=None, options=tab_names,
+        icons=['play-circle', 'chat-dots', 'card-text', 'tags', 'rulers', 'archive', 'gear'],
+        menu_icon="cast", default_index=0, orientation="horizontal",
+    )
+    
+    if selected_tab == "Process Document":
         st.header("1. Input Document")
         user_text = st.text_area("Paste the full document text below", height=200, label_visibility="collapsed")
         if st.button("Start Processing", disabled=st.session_state.flow_running, type="primary"):
@@ -239,45 +170,63 @@ def run_ui():
                 if st.session_state.flow_running and (not log_data or not log_data.get("end_time")):
                     st.info("Processing in progress...")
 
-    with view_smart_chunks_tab:
+    elif selected_tab == "Clarity Retrieval":
+        render_retrieval_tab()
+
+    # ... (All other tabs remain unchanged) ...
+    elif selected_tab == "View Smart Chunks":
         st.header("Final 'Smart Chunks' Database")
-        st.info("This view groups ingested documents by their original text to show all associated tags and rules.")
+        st.info("This view shows each unique chunk stored in the vector database, along with its associated metadata.")
         c1, c2 = st.columns(2)
         if c1.button("Load/Refresh Smart Chunks", key="refresh_smart_chunks"):
-            set_active_tab("View Smart Chunks")
             try:
                 import chromadb
                 db = chromadb.PersistentClient(path="./chroma_db_main_rag")
                 collection = db.get_collection("clarity_agent_smart_chunks")
-                data = collection.get(include=["metadatas", "documents"])
-                if not data['ids']: st.session_state.smart_chunks_data = pd.DataFrame()
+                data = collection.get(include=["documents", "metadatas"])
+                if not data['ids']:
+                    st.session_state.smart_chunks_data = pd.DataFrame()
                 else:
-                    df = pd.DataFrame({'ref_doc_id': [meta.get('ref_doc_id') for meta in data['metadatas']], 'Text': data['documents'], 'Tag ID': [meta.get('tag_id') for meta in data['metadatas']], 'Rule ID': [meta.get('rule_id') for meta in data['metadatas']]})
-                    def aggregate_ids(series): return list(series.dropna().unique())
-                    grouped = df.groupby('ref_doc_id').agg({'Text': 'first', 'Tag ID': aggregate_ids, 'Rule ID': aggregate_ids}).reset_index()
-                    grouped = grouped.rename(columns={'ref_doc_id': 'Chunk Hash', 'Tag ID': 'Tag IDs', 'Rule ID': 'Rule IDs'})
-                    st.session_state.smart_chunks_data = grouped
-            except ValueError: st.warning("Smart Chunks database does not exist yet."); st.session_state.smart_chunks_data = pd.DataFrame()
-            except Exception as e: st.error(f"Error loading data: {e}"); st.session_state.smart_chunks_data = pd.DataFrame()
-        if c2.button("Clear Smart Chunks Database", key="clear_smart_chunks", type="primary"):
-            set_active_tab("View Smart Chunks")
+                    records = []
+                    for i, doc_id in enumerate(data['ids']):
+                        meta = data['metadatas'][i]
+                        try:
+                            tag_ids_list = json.loads(meta.get('tag_ids', '[]'))
+                        except (json.JSONDecodeError, TypeError): tag_ids_list = ["Parse Error"]
+                        try:
+                            rule_ids_list = json.loads(meta.get('rule_ids', '[]'))
+                        except (json.JSONDecodeError, TypeError): rule_ids_list = ["Parse Error"]
+                        records.append({
+                            "Chunk Hash": doc_id, "Text": data['documents'][i],
+                            "Tag IDs": tag_ids_list, "Rule IDs": rule_ids_list
+                        })
+                    st.session_state.smart_chunks_data = pd.DataFrame(records)
+            except ValueError:
+                st.toast("Smart Chunks database is empty or does not exist.", icon="ℹ️")
+                st.session_state.smart_chunks_data = pd.DataFrame()
+            except Exception as e:
+                st.error(f"Failed to load database: {e}")
+                st.session_state.smart_chunks_data = pd.DataFrame()
+        if c2.button("Clear Smart Chunks Database", key="clear_chunks", type="primary"):
             try:
                 import chromadb
                 db = chromadb.PersistentClient(path="./chroma_db_main_rag")
                 db.delete_collection(name="clarity_agent_smart_chunks")
-                st.toast("Smart Chunks database cleared!", icon="✅"); st.session_state.smart_chunks_data = pd.DataFrame()
+                st.toast("Smart Chunks database cleared!", icon="✅")
+                if 'smart_chunks_data' in st.session_state: st.session_state.smart_chunks_data = pd.DataFrame()
+                st.rerun()
             except ValueError: st.toast("Smart Chunks database was already empty.", icon="ℹ️")
             except Exception as e: st.error(f"Failed to clear database: {e}")
         if 'smart_chunks_data' in st.session_state and not st.session_state.smart_chunks_data.empty:
             st.info(f"Displaying {len(st.session_state.smart_chunks_data)} unique smart chunks.")
             st.dataframe(st.session_state.smart_chunks_data, use_container_width=True, hide_index=True)
-        else: st.warning("No data to display. Click 'Load/Refresh' to view database content.")
+        else:
+            st.warning("No data to display. Ingest a document and then click 'Load/Refresh' to view database content.")
 
-    with view_tags_tab:
+    elif selected_tab == "View Tags":
         st.header("Master Tag Database")
         c1, c2 = st.columns(2)
         if c1.button("Load/Refresh Tags", key="refresh_tags"):
-            set_active_tab("View Tags")
             try:
                 import chromadb
                 db = chromadb.PersistentClient(path="./chroma_db_main_rag")
@@ -290,7 +239,6 @@ def run_ui():
             except ValueError: st.warning("Tags database does not exist yet."); st.session_state.tags_data = pd.DataFrame()
             except Exception as e: st.error(f"Error loading data: {e}"); st.session_state.tags_data = pd.DataFrame()
         if c2.button("Clear Tags Database", key="clear_tags", type="primary"):
-            set_active_tab("View Tags")
             try:
                 import chromadb
                 db = chromadb.PersistentClient(path="./chroma_db_main_rag")
@@ -303,11 +251,10 @@ def run_ui():
             st.dataframe(st.session_state.tags_data, use_container_width=True, hide_index=True)
         else: st.warning("No data to display. Click 'Load/Refresh' to view database content.")
 
-    with view_rules_tab:
+    elif selected_tab == "View Rules":
         st.header("Master Rule Database")
         c1, c2 = st.columns(2)
         if c1.button("Load/Refresh Rules", key="refresh_rules"):
-            set_active_tab("View Rules")
             try:
                 import chromadb
                 db = chromadb.PersistentClient(path="./chroma_db_main_rag")
@@ -320,7 +267,6 @@ def run_ui():
             except ValueError: st.warning("Rules database does not exist yet."); st.session_state.rules_data = pd.DataFrame()
             except Exception as e: st.error(f"Error loading data: {e}"); st.session_state.rules_data = pd.DataFrame()
         if c2.button("Clear Rules Database", key="clear_rules", type="primary"):
-            set_active_tab("View Rules")
             try:
                 import chromadb
                 db = chromadb.PersistentClient(path="./chroma_db_main_rag")
@@ -333,24 +279,44 @@ def run_ui():
             st.dataframe(st.session_state.rules_data, use_container_width=True, hide_index=True)
         else: st.warning("No data to display. Click 'Load/Refresh' to view database content.")
 
-    with audit_log_tab:
+    elif selected_tab == "Audit Logs":
         st.header("Ingestion Audit Trail")
         if st.session_state.selected_ingestion_id:
             if st.button("⬅️ Back to Summary"):
                 st.session_state.selected_ingestion_id = None
-                set_active_tab("Audit Logs") 
                 st.rerun()
             
-            # --- START FIX: Reuse the hierarchical rendering for detailed view ---
-            st.subheader(f"Detailed Workstream for Ingestion ID:")
-            st.code(st.session_state.selected_ingestion_id)
-            st.divider()
+            log_data = load_detailed_log(st.session_state.selected_ingestion_id)
+            if log_data:
+                st.subheader(f"Summary for Ingestion ID:")
+                st.code(log_data['ingestion_id'])
+                
+                st.markdown("---")
+                st.subheader("Tagging Summary")
+                tag_summary = log_data.get("tag_summary", {})
+                c1, c2, c3, c4 = st.columns(4)
+                c1.metric("Tags Created", tag_summary.get('created', 0))
+                c2.metric("Tags Reused", tag_summary.get('reused', 0))
+                c3.metric("Tags Updated", tag_summary.get('updated', 0))
+                c4.metric("Total Tags", tag_summary.get('total', 0))
+                with st.expander("View Final Tag IDs"):
+                    st.json(tag_summary.get('tag_ids', []))
 
-            log_data, parsed_log = load_and_parse_live_log(st.session_state.selected_ingestion_id, crew_structure)
-            
-            if not log_data:
-                st.warning("Could not load log data for this session.")
-            else:
+                st.markdown("---")
+                st.subheader("Rule Extraction Summary")
+                rule_summary = log_data.get("rule_summary", {})
+                rc1, rc2, rc3 = st.columns(3)
+                rc1.metric("Rules Created", rule_summary.get('created', 0))
+                rc2.metric("Rules Reused", rule_summary.get('reused', 0))
+                rc3.metric("Total Rules", rule_summary.get('total', 0))
+                with st.expander("View Final Rule IDs"):
+                    st.json(rule_summary.get('rule_ids', []))
+
+                st.divider()
+                st.subheader("Detailed Agent Workstream")
+                
+                _, parsed_log = load_and_parse_live_log(st.session_state.selected_ingestion_id, crew_structure)
+                
                 crew_render_order = ['tags_crew', 'rule_crew'] 
                 for crew_name in crew_render_order:
                     if crew_name in parsed_log:
@@ -372,7 +338,9 @@ def run_ui():
                                                 render_log_entry_ui(data["output"], is_output=True)
                                             else:
                                                 st.info("No final output recorded.")
-                            st.divider() 
+                            st.divider()
+            else:
+                st.warning("Could not load log data for this session.")
         else:
             st.info("This table shows a history of all processed documents.")
             if st.button("Refresh Log Index"): st.cache_data.clear(); st.rerun()
@@ -391,19 +359,61 @@ def run_ui():
             else:
                 st.warning("No audit logs found.")
 
-    with config_tab:
-        # This tab's logic is unchanged and correct
+    elif selected_tab == "Configuration":
         st.header("System Configuration")
         with st.form(key="general_config_form"):
             st.subheader("Text Chunking & Summarization Settings")
             current_config = load_config()
-            # ... (rest of the form logic) ...
+            splitter_options = {"Sentence Splitter": "sentence", "Simple Token Splitter": "simple"}
+            current_splitter_display = [k for k, v in splitter_options.items() if v == current_config.get("splitter_type")][0]
+            splitter_selection = st.selectbox("Chunking Method", options=splitter_options.keys(), index=list(splitter_options.keys()).index(current_splitter_display))
+            chunk_size = st.number_input("Chunk Size (tokens)", value=current_config.get("chunk_size", 1024), min_value=128, max_value=8192, step=128)
+            enable_overlap = st.checkbox("Enable Chunk Overlap", value=current_config.get("enable_overlap", True))
+            chunk_overlap = st.number_input("Chunk Overlap (tokens)", value=current_config.get("chunk_overlap", 50), min_value=10, max_value=1024, step=10)
+            available_models = get_ollama_models()
+            current_summary_model = current_config.get("summarization_llm", "llama3")
+            if available_models:
+                try: index = available_models.index(current_summary_model)
+                except ValueError: index = 0
+                summarization_llm = st.selectbox("Summarization LLM", options=available_models, index=index, key="llm_summarization")
+            else:
+                summarization_llm = st.text_input("Summarization LLM", value=current_summary_model, key="llm_summarization")
+            if st.form_submit_button("Save General Settings"):
+                current_config['splitter_type'] = splitter_options[splitter_selection]
+                current_config['chunk_size'] = chunk_size
+                current_config['enable_overlap'] = enable_overlap
+                current_config['chunk_overlap'] = chunk_overlap
+                current_config['summarization_llm'] = summarization_llm
+                save_config(current_config)
+                st.success("General settings saved!")
         st.divider()
         with st.form(key="agent_config_form"):
             st.subheader("Agent LLM Assignments")
-            # ... (rest of the form logic) ...
-
-    # --- START CHANGE: New Polling Scheduler Logic ---
+            agents_yaml_path = 'src/clarityagent/crews/tags_crew/config/agents.yaml'
+            try:
+                with open(agents_yaml_path, 'r') as f: agents_config_data = yaml.safe_load(f)
+                if not available_models: st.warning("Could not fetch models from Ollama. Falling back to text input.")
+                agent_llm_assignments = {}
+                for agent_name, agent_details in agents_config_data.items():
+                    label = agent_name.replace('_', ' ').title()
+                    current_model = agent_details.get('llm', 'ollama/llama3').split('/')[-1]
+                    if available_models:
+                        try: index = available_models.index(current_model)
+                        except ValueError: index = 0
+                        selected_model = st.selectbox(label, options=available_models, index=index, key=f"llm_{agent_name}")
+                        agent_llm_assignments[agent_name] = f"ollama/{selected_model}"
+                    else:
+                        selected_model = st.text_input(label, value=current_model, key=f"llm_{agent_name}")
+                        agent_llm_assignments[agent_name] = f"ollama/{selected_model}"
+                if st.form_submit_button("Save Agent LLMs"):
+                    for agent_name, new_llm in agent_llm_assignments.items():
+                        agents_config_data[agent_name]['llm'] = new_llm
+                    with open(agents_yaml_path, 'w') as f:
+                        yaml.dump(agents_config_data, f, default_flow_style=False, sort_keys=False)
+                    st.success("Agent LLM assignments saved!")
+            except FileNotFoundError:
+                st.error(f"Could not find agent config file: {agents_yaml_path}")
+    
     if st.session_state.flow_running:
         log_file_path = os.path.join(LOG_DIR, f"{st.session_state.ingestion_id}.json")
         is_finished = False
@@ -415,18 +425,14 @@ def run_ui():
                         is_finished = True
             except (json.JSONDecodeError, FileNotFoundError):
                 pass
-
         if is_finished:
             st.session_state.flow_running = False
             st.success("Flow Completed!")
-            # Clear the status file now that we've acknowledged the completion
-            with open(PROCESS_STATUS_FILE, 'w') as f:
-                json.dump({}, f)
+            time.sleep(1)
             st.rerun()
         else:
             time.sleep(1.5)
             st.rerun()
-        
 
 if __name__ == "__main__":
     run_ui()

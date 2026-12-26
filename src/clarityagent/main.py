@@ -158,50 +158,44 @@ class ChunkingFlow(Flow[ChunkingState]):
             chunk_name = f"Child Chunk {i+1}"
             ref_doc_id = hashlib.sha256(chunk_text.encode()).hexdigest()
 
-            # --- START FIX: Use .raw for reliable parsing ---
-            tag_ids = []
-            tag_result_obj = self.state.chunk_tags_results.get(chunk_name)
-            if tag_result_obj and hasattr(tag_result_obj, 'raw'):
-                try:
-                    tag_result_json = ast.literal_eval(tag_result_obj.raw)
-                    tag_ids = tag_result_json.get("tag_ids", [])
-                except (json.JSONDecodeError, TypeError):
-                    error_msg = f"Failed to parse JSON for tags on {chunk_name}."
-                    self.audit_logger.log(('ERROR', error_msg, "Ingestion Error"))
-                    # Log the problematic raw output for debugging
-                    self.audit_logger.log(('NOTE', f"RAW TAG OUTPUT: {tag_result_obj.raw}", "DEBUG INFO"))
+            # Safely parse crew results to get lists of IDs
+            tag_ids, rule_ids = [], []
             
-            rule_ids = []
-            rule_result_obj = self.state.chunk_rules_results.get(chunk_name)
-            if rule_result_obj and hasattr(rule_result_obj, 'raw'):
+            # Safely parse tag IDs
+            tag_result_obj = self.state.chunk_tags_results.get(chunk_name)
+            if hasattr(tag_result_obj, 'raw') and tag_result_obj.raw:
                 try:
-                    rule_result_json = ast.literal_eval(rule_result_obj.raw)
-                    rule_ids = rule_result_json.get("rule_ids", [])
-                except (json.JSONDecodeError, TypeError):
-                    error_msg = f"Failed to parse JSON for rules on {chunk_name}."
-                    self.audit_logger.log(('ERROR', error_msg, "Ingestion Error"))
-                    # Log the problematic raw output for debugging
-                    self.audit_logger.log(('NOTE', f"RAW RULE OUTPUT: {rule_result_obj.raw}", "DEBUG INFO"))
-            # --- END FIX ---
-
-            for tag_id in tag_ids:
-                metadata = {"ref_doc_id": ref_doc_id, "tag_id": tag_id, "rule_id": "N/A"}
-                node = Document(text=chunk_text, metadata=metadata)
-                nodes_to_ingest.append(node)
-
-            for rule_id in rule_ids:
-                metadata = {"ref_doc_id": ref_doc_id, "tag_id": "N/A", "rule_id": rule_id}
-                node = Document(text=chunk_text, metadata=metadata)
-                nodes_to_ingest.append(node)
-
-            if not tag_ids and not rule_ids:
-                metadata = {"ref_doc_id": ref_doc_id, "tag_id": "N/A", "rule_id": "N/A"}
-                node = Document(text=chunk_text, metadata=metadata)
-                nodes_to_ingest.append(node)
+                    # ast.literal_eval can handle dict-like strings that json.loads cannot
+                    data_dict = ast.literal_eval(str(tag_result_obj.raw))
+                    tag_ids = data_dict.get("tag_ids", [])
+                except (ValueError, SyntaxError, TypeError):
+                    self.audit_logger.log(('ERROR', f"Failed to parse dict from tags crew output for {chunk_name}.", "Ingestion Error"))
+            
+            # Safely parse rule IDs
+            rule_result_obj = self.state.chunk_rules_results.get(chunk_name)
+            if hasattr(rule_result_obj, 'raw') and rule_result_obj.raw:
+                try:
+                    data_dict = ast.literal_eval(str(rule_result_obj.raw))
+                    rule_ids = data_dict.get("rule_ids", [])
+                except (ValueError, SyntaxError, TypeError):
+                    self.audit_logger.log(('ERROR', f"Failed to parse dict from rules crew output for {chunk_name}.", "Ingestion Error"))
+            
+            # --- START: THE CORRECT SINGLE-ENTRY SOLUTION ---
+            # We serialize the lists of IDs into JSON strings to satisfy the
+            # "flat metadata" constraint of the library.
+            metadata = {
+                "ref_doc_id": ref_doc_id,
+                "tag_ids": json.dumps(tag_ids),    # e.g., '["T1", "T2"]'
+                "rule_ids": json.dumps(rule_ids)   # e.g., '["R1"]'
+            }
+            
+            # Create a single document node for the chunk.
+            node = Document(text=chunk_text, metadata=metadata, doc_id=ref_doc_id)
+            nodes_to_ingest.append(node)
 
         if nodes_to_ingest:
             self.smart_chunk_index.insert_nodes(nodes_to_ingest)
-            self.audit_logger.log(('NOTE', f"✅ Successfully ingested {len(nodes_to_ingest)} document entries.", "Workflow Step"))
+            self.audit_logger.log(('NOTE', f"✅ Successfully ingested {len(nodes_to_ingest)} unique smart chunks.", "Workflow Step"))
         
         self.state.ingestion_status = "Completed"
 

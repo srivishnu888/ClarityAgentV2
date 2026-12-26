@@ -67,28 +67,33 @@ class RuleManagementTool(BaseTool):
         self.query_engine = self.index.as_query_engine(similarity_top_k=1)
 
     def _create_semantic_description(self, rule: StructuredRule) -> str:
-        param_str = ", ".join([f"{k.replace('_', ' ')} is '{v}'" for k, v in rule.parameters.items()])
+        param_str = ", ".join([f"{k.replace('_', ' ')} is '{v}'" for k, v in rule.additional_parameters.items()])
         return f"A business rule of type '{rule.rule_type}' that specifies: {param_str}."
 
     # --- START CHANGE: Updated validation function to return a dictionary with justification ---
     def _is_functional_duplicate(self, candidate_rule: StructuredRule, existing_rule_json: str) -> Dict:
-        prompt = f"""You are a precise Rule Validation Expert. Your task is to determine if a 'candidate' rule is a functional duplicate of an 'existing' rule and provide a clear justification.
+        prompt = f"""You are a highly intelligent Rule Validation Expert. Your task is to determine if a 'candidate' rule is a functional duplicate of an 'existing' rule by comparing their semantic meaning, not just their exact text.
 
-**Strict Duplication Principle:**
-Rules are functional duplicates **ONLY IF** they have the same `rule_type` AND their `parameters` are identical in both keys and values. Any difference in a parameter value (e.g., dates, amounts, names) means they are **distinct** rules.
+**Core Principle: Semantic Equivalence**
+Two rules are functional duplicates if they enforce the exact same business logic. This requires you to intelligently normalize and compare their parameters.
 
-**Analysis Steps:**
-1.  **Compare `rule_type`:** Are they identical?
-2.  **Compare `parameters`:**
-    -   Do both rules have the exact same set of parameter keys?
-    -   Is the value for EACH parameter key identical in both rules?
-3.  **Formulate Decision & Justification:**
-    -   If all checks pass, the decision is `true`. Justify by stating that all components match.
-    -   If any check fails, the decision is `false`. Justify by pointing out the specific difference (e.g., "The `effective_date` parameter differs," or "The `rule_type` is different.").
+**Analysis Steps & Reasoning:**
+1.  **Parse Existing Rule:** First, mentally parse the `existing_rule_json` into its `rule_type` and `parameters`.
+2.  **Compare `rule_type`:** Are the `rule_type` values semantically identical? (e.g., 'ELIGIBILITY_CRITERIA' is the same as 'ELIGIBILITY_RULE').
+3.  **Compare Parameter Keys:** Do the parameter dictionaries from both rules represent the same set of concepts?
+    -   Treat synonyms as identical (e.g., `max_ltv` is the same as `maximum_ltv`).
+    -   Ignore underscores or minor formatting differences.
+4.  **Compare Normalized Parameter Values:** For each semantically matched parameter key, are the values functionally the same?
+    -   **Numbers/Percentages:** `95%` is the same as `0.95`.
+    -   **Dates:** `Aug 10th, 2025` is the same as `2025-08-10`.
+    -   **Text:** `First-Time Buyer Advantage 95` is the same as `"First-Time Buyer Advantage 95"`.
+5.  **Formulate Decision & Justification:**
+    -   If the `rule_type` and all normalized parameters are semantically equivalent, the decision is `true`. Your justification must confirm this equivalence.
+    -   If there is any functional difference in the `rule_type` or any parameter value, the decision is `false`. Your justification must pinpoint the exact parameter that differs and explain why (e.g., "The decision is 'false' because the candidate's 'max_ltv' of 0.95 is different from the existing rule's value of 0.90.").
 
 **Candidate Rule:**
 -   Type: `{candidate_rule.rule_type}`
--   Parameters: `{candidate_rule.parameters}`
+-   Parameters: `{candidate_rule.additional_parameters}`
 
 **Existing Rule (from database):**
 -   JSON: {existing_rule_json}
@@ -97,7 +102,7 @@ Rules are functional duplicates **ONLY IF** they have the same `rule_type` AND t
 Respond ONLY with a single, raw JSON object in the following format.
 {{
   "is_duplicate": boolean,
-  "justification": "<Your detailed reasoning here>"
+  "justification": "<Your detailed reasoning, explaining how you applied the Semantic Equivalence principle>"
 }}
 """
         self.audit_logger.log(('PLAN', {"candidate": candidate_rule.model_dump(), "existing": existing_rule_json}, "LLM Validation Start"))

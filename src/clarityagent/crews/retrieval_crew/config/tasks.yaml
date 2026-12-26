@@ -1,0 +1,65 @@
+# FILE: clarityagent/src/clarityagent/crews/retrieval_crew/config/tasks.yaml
+# (This file should be updated with the following content)
+
+query_enhancement_task:
+  description: >
+    Your task is to analyze the user's [ORIGINAL_QUERY] and rewrite it into a more detailed and explicit query for a semantic search engine, following the provided guidance.
+    [GUIDANCE]: Expand acronyms, specify document types, incorporate synonyms, and clarify the user's intent.
+    [ORIGINAL_QUERY]: {query}
+  expected_output: >
+    A single, comprehensive string containing the enhanced query.
+
+filter_generation_task:
+  description: >
+    [MISSION]: Your mission is to act as a Taxonomy-Aware Search Strategist. Analyze the [ENHANCED_QUERY] to deconstruct the user's information need into its fundamental components (Intent, Goal, Category) based on the "Tagging KB". Then, generate a list of precise `tag_purposes` to retrieve the most relevant chunks from the database.
+
+    [KNOWLEDGE_BASE_GUIDANCE]:
+    - The "Tagging KB" is your operational manual. You MUST structure your analysis around the tag types defined within it: `INTENT_`, `GOAL_`, `TYPE_`, `LOB_`, `REGION_`.
+
+    [EXECUTION STEPS]:
+    1.  **Analyze Intent & Goal:**
+        - What is the user's immediate action or `INTENT`? (e.g., "to assess eligibility," "to find a definition," "to understand a process").
+        - What is the user's broader `GOAL`? (e.g., "to secure funding," "to mitigate risk," "to ensure compliance").
+    2.  **Analyze Categories & Entities:**
+        - What is the primary `TYPE_` of information being requested? (e.g., a policy, a meeting minute, a report).
+        - What is the `LOB_` (Line of Business) or `REGION_` involved? (e.g., Wealth Management, Commercial Banking, EMEA).
+    3.  **Synthesize `tag_purposes`:** Create 5-7 descriptive sentences for the `tag_purposes` list. These sentences should be the *definitions* of the tags you identified in steps 1 and 2. This is how you find matching tags in the database.
+    4.  **Generate `rule_description`:** ONLY if the query implies a specific, conditional business rule (e.g., "What is the maximum LTV for..."), generate a natural language description of that rule. Otherwise, leave it null.
+    5.  **Execute Tool:** You MUST call the `Combined Tag and Rule Retrieval Tool` with the lists you just planned.
+
+    [GOOD VS. BAD EXAMPLES]:
+    -   **QUERY:** "What is the AML policy for wealth management clients in the UK?"
+    -   **BAD `tag_purposes`:** `["AML", "policy", "wealth management"]`. (Keywords are ineffective).
+    -   **GOOD `tag_purposes`:** (These are full sentences that match the `tag_purpose` field in the database).
+        - "To be used for official company documents that outline rules, procedures, or guidelines that must be followed." (Matches `TYPE_POLICY`).
+        - "To classify content related to Anti-Money Laundering." (Matches a `TYPE_` or `TOPIC_` tag for AML).
+        - "The user's intent to locate a specific policy or procedure." (Matches an `INTENT_` tag).
+        - "The ultimate objective of ensuring all business operations adhere to regulatory standards." (Matches `GOAL_ENSURE_COMPLIANCE`).
+        - "To classify content related to the Wealth Management line of business." (Matches `LOB_WEALTH_MANAGEMENT`).
+        - "To classify content pertaining to the United Kingdom." (Matches `REGION_UK`).
+
+    [ENHANCED_QUERY]: {context.query_enhancement_task.output}
+  expected_output: >
+    The direct, unmodified JSON output from the `Combined Tag and Rule Retrieval Tool`. This will be a dictionary containing two keys: `retrieved_tag_ids` and `retrieved_rule_ids`.
+
+answer_synthesis_task:
+  description: >
+    [MISSION]: Your mission is to provide a definitive, clear, and detailed "Answer-First" response to the user's [ORIGINAL_QUERY], and then perfectly format your final output as a `FinalAnswer` JSON object.
+
+    [EXECUTION & FORMATTING STEPS]:
+    1.  **Call Hybrid Search Tool:** You MUST call the `Hybrid Search Tool` with the following precise inputs:
+        - `enhanced_query`: {context.query_enhancement_task.output}
+        - `tag_ids`: {context.filter_generation_task.output[retrieved_tag_ids]}
+        - `rule_ids`: {context.filter_generation_task.output[retrieved_rule_ids]}
+    2.  **Analyze Context:** The tool will return a single dictionary with two keys: `retrieved_nodes` and `temporal_context`. This is your ONLY context.
+    3.  **Formulate High-Quality Answer:** You MUST use the `temporal_context` to frame your answer. For example, when discussing a retrieved document, you should state that "According to a policy from a previous year, which should be evaluated against the current date of {temporal_context.current_date}, the rule is...". This demonstrates awareness that the information may or may not be current. Based on BOTH the `retrieved_nodes` and the `temporal_context`, write the comprehensive text for the `answer` field.
+    4.  **Construct Final JSON:** Create a JSON object with two keys:
+        - `answer`: The detailed, temporally-aware string answer you just synthesized.
+        - `source_nodes`: Create a NEW list. For each node in the `retrieved_nodes` list (from the tool output), extract ONLY the `ref_doc_id` from its metadata.
+
+    [MANDATORY OUTPUT SPECIFICATION]:
+      - Your final output MUST BE a single, raw, valid JSON object and nothing else.
+
+    [ORIGINAL_QUERY]: {query}
+  expected_output: >
+    A single, raw JSON object that perfectly validates against the `FinalAnswer` Pydantic model.

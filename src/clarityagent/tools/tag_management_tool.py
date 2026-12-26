@@ -7,12 +7,12 @@ from typing import Type, List, Dict, Any, Optional
 from datetime import datetime
 from pydantic import BaseModel, Field
 from crewai.tools import BaseTool
-from clarityagent.logger import AuditLogger # MODIFIED: Use the central AuditLogger
+from clarityagent.logger import AuditLogger
 from clarityagent.models.models import SourcedTag
 from clarityagent.config import load_config
 from llama_index.core import VectorStoreIndex, StorageContext
 from llama_index.core import Settings as LlamaSettings
-from llama_index.core.schema import TextNode
+from llama_index.core.schema import TextNode, NodeWithScore
 from llama_index.vector_stores.chroma import ChromaVectorStore
 from llama_index.llms.ollama import Ollama
 from llama_index.embeddings.ollama import OllamaEmbedding
@@ -25,63 +25,73 @@ class TagManagerInput(BaseModel):
 
 class TagManagementTool(BaseTool):
     name: str = "Tag Management Tool"
-    description: str = "Processes candidate tags, validates them against a vector DB, reuses existing tags or creates new ones."
+    description: str = "For each tag, checks for similarity with existing tags. If similarity > 0.65, merges them and updates the existing tag; otherwise, creates a new tag."
     args_schema: Type[BaseModel] = TagManagerInput
 
-    # MODIFIED: Changed ui_logger to audit_logger to match the new system
     audit_logger: Optional[AuditLogger] = None
     db_collection: Optional[Any] = None
     index: Optional[VectorStoreIndex] = None
     query_engine: Optional[Any] = None
-    _tool_llm: Optional[Ollama] = None
+    _merge_llm: Optional[Ollama] = None
     
     class Config:
         arbitrary_types_allowed = True
 
-    # MODIFIED: Changed ui_logger to audit_logger to match the new system
     def __init__(self, audit_logger: AuditLogger, db_client: Any, **kwargs):
         super().__init__(**kwargs)
-        self.audit_logger = audit_logger # MODIFIED
+        self.audit_logger = audit_logger
         self.db_collection = db_client.get_or_create_collection(name="master_tags")
+        
+        # Setup for the merging LLM
         config = load_config()
         timeout = 600.0
         LlamaSettings.llm = Ollama(model=config.get("summarization_llm", "llama3"), request_timeout=timeout)
         embedding_model_name = config.get("embedding_llm", "nomic-embed-text:latest")
         LlamaSettings.embed_model = OllamaEmbedding(model_name=embedding_model_name, request_timeout=timeout)
-        self._tool_llm = LlamaSettings.llm
+        self._merge_llm = LlamaSettings.llm
+        
         vector_store = ChromaVectorStore(chroma_collection=self.db_collection)
         storage_context = StorageContext.from_defaults(vector_store=vector_store)
         self.index = VectorStoreIndex.from_vector_store(vector_store, storage_context=storage_context)
-        self.query_engine = self.index.as_query_engine(similarity_top_k=2)
+        # Configure query engine to return similarity scores
+        self.query_engine = self.index.as_query_engine(similarity_top_k=1, include_similarity=True)
 
-    def _validate_match_with_llm(self, candidate_purpose: str, retrieved_purpose: str) -> Dict[str, Any]:
-        prompt = f"""You are a precise data classification expert. Your task is to analyze two tag purposes and provide a structured JSON response.
+    def _merge_tags_with_llm(self, candidate_tag: SourcedTag, existing_node: NodeWithScore) -> Dict[str, str]:
+        """Uses an LLM to merge a candidate tag and an existing tag into a single, canonical tag."""
+        
+        existing_purpose = existing_node.get_content()
+        existing_name = existing_node.metadata.get("tag_name", "UNKNOWN_TAG_NAME")
 
-**Follow these steps in your reasoning:**
-1.  **Analyze Similarity:** Does the `existing_purpose` similar to the `candidate_purpose`, that is whether it would make sense to use these tags interchangebly?
-2.  **Analyze Scope:** If they are similar, does the `candidate_purpose` contain a broader scope or include more concepts than the `existing_purpose`?
-3.  **Synthesize:** If the scope is broader, create a new `suggested_purpose` that merges both concepts concisely.
-4.  **Justify:** Briefly explain your reasoning for the `similar` and `update_existing` flags.
+        prompt = f"""
+You are a Master Taxonomist responsible for consolidating duplicate tags. You have been given two tags that are considered semantically similar. Your task is to merge them into a single, definitive tag.
 
-**Input Data:**
-- **Candidate Purpose:** "{candidate_purpose}"
-- **Existing Purpose:** "{retrieved_purpose}"
+**Guiding Principles:**
+1.  **Create a Canonical Name:** The merged name should be concise and follow a `NOUN_VERB` or `GOAL_ACTION` format (e.g., `RISK_MITIGATE`, `PRODUCT_UNDERSTAND`).
+2.  **Synthesize a Comprehensive Purpose:** The merged purpose should be a single, clear sentence that combines the core intent of both original purposes. It should be broad enough to cover both but not so broad that it loses meaning.
 
-**Output Instruction:**
+**Input Tags:**
+- **Candidate Tag:**
+  - Name: "{candidate_tag.tag_name}"
+  - Purpose: "{candidate_tag.tag_purpose}"
+- **Existing Tag:**
+  - Name: "{existing_name}"
+  - Purpose: "{existing_purpose}"
+
+**Your Task:**
+Generate a merged tag name and a merged tag purpose.
+
+**MANDATORY OUTPUT FORMAT:**
 Respond ONLY with a single, clean JSON object. Do not add any conversational text, notes, or explanations outside of the JSON structure.
 
 {{
-  "similar": boolean,
-  "update_existing": boolean,
-  "justification": "<Your reasoning here>",
-  "suggested_purpose": "<Your merged purpose here, or an empty string>"
+  "merged_tag_name": "<Your new canonical tag name>",
+  "merged_tag_purpose": "<Your new, single-sentence merged purpose>"
 }}
 """
-        # MODIFIED: Changed ui_logger to audit_logger
-        self.audit_logger.log(('PLAN', {"candidate": candidate_purpose, "existing": retrieved_purpose}, "LLM Validation Start"))
-        
+        self.audit_logger.log(('PLAN', {"candidate": candidate_tag.tag_purpose, "existing": existing_purpose}, "LLM Merge Start"))
+
         try:
-            response_object = self._tool_llm.complete(prompt)
+            response_object = self._merge_llm.complete(prompt)
             response_text = str(response_object)
 
             start_index = response_text.find('{')
@@ -90,117 +100,97 @@ Respond ONLY with a single, clean JSON object. Do not add any conversational tex
             if start_index != -1 and end_index != -1 and end_index > start_index:
                 json_string = response_text[start_index:end_index+1]
                 parsed_response = json.loads(json_string)
+                self.audit_logger.log(('OUTPUT', parsed_response, "LLM Merge Parsed"))
+                return {
+                    "merged_tag_name": parsed_response.get("merged_tag_name"),
+                    "merged_tag_purpose": parsed_response.get("merged_tag_purpose")
+                }
             else:
                 raise json.JSONDecodeError("Could not find a valid JSON object in the response.", response_text, 0)
-            
-            # MODIFIED: Changed ui_logger to audit_logger
-            self.audit_logger.log(('OUTPUT', parsed_response, "LLM Validation Parsed"))
-            return {
-                "is_match": parsed_response.get("similar", False),
-                "update_required": parsed_response.get("update_existing", False),
-                "suggested_purpose": parsed_response.get("suggested_purpose", ""),
-                "justification": parsed_response.get("justification", "No justification provided.")
-            }
         except (json.JSONDecodeError, AttributeError, KeyError) as e:
-            # MODIFIED: Changed ui_logger to audit_logger
-            self.audit_logger.log(('ERROR', f"LLM response parsing failed: {e}. Raw: '{response_text}'", "LLM Validation"))
-            file_logger.error(f"LLM response parsing failed. Raw: '{response_text}'. Error: {e}")
-            return {"is_match": False, "update_required": False, "suggested_purpose": "", "justification": "LLM response parsing error."}
+            self.audit_logger.log(('ERROR', f"LLM merge response parsing failed: {e}. Raw: '{response_text}'", "LLM Merge Error"))
+            file_logger.error(f"LLM merge response parsing failed. Raw: '{response_text}'. Error: {e}")
+            # Fallback to using the existing tag's info to prevent data loss
+            return {"merged_tag_name": existing_name, "merged_tag_purpose": existing_purpose}
 
 
     def _run(self, tags: List[Dict[str, Any]]) -> dict:
-        # MODIFIED: Changed ui_logger to audit_logger
         self.audit_logger.log(('PLAN', {"received_tags_count": len(tags), "tags": tags}, "Tool Run Started"))
         file_logger.info(f"Tool run started. Received {len(tags)} tags.")
         
         try:
-            processed_tags = [SourcedTag(**tag) for tag in tags]
+            candidate_tags = [SourcedTag(**tag) for tag in tags]
         except Exception as e:
             error_msg = f"CRITICAL: Input tag data is malformed and cannot be parsed. Error: {e}"
-            # MODIFIED: Changed ui_logger to audit_logger
             self.audit_logger.log(('ERROR', error_msg, "Input Validation Failed"))
             file_logger.error(error_msg)
             return {"tag_ids": [], "audit_summary": "Failed due to malformed input."}
 
-        final_tag_ids, reused_tags_details, created_tags_details, updated_tags_details = [], [], [], []
+        final_tag_ids, updated_tags_details, created_tags_details = [], [], []
+        SIMILARITY_THRESHOLD = 0.65
 
-        for tag in processed_tags:
-            # MODIFIED: Changed ui_logger to audit_logger
+        for tag in candidate_tags:
             self.audit_logger.log(('NOTE', f"Processing tag: '{tag.tag_name}'", "Tag Loop"))
             file_logger.info(f"--- Processing Candidate Tag: {tag.tag_name} | Purpose: {tag.tag_purpose} ---")
 
             search_result = self.query_engine.query(tag.tag_purpose)
             
-            is_reused = False
+            is_handled = False
             if search_result and search_result.source_nodes:
-                # MODIFIED: Changed ui_logger to audit_logger
-                self.audit_logger.log(('NOTE', f"Found {len(search_result.source_nodes)} potential match(es). Validating with LLM.", "Vector Search"))
+                top_node = search_result.source_nodes[0]
+                similarity_score = top_node.score
+                self.audit_logger.log(('NOTE', f"Vector search found top match with score: {similarity_score:.4f}", "Vector Search"))
                 
-                for node in search_result.source_nodes:
-                    validation_result = self._validate_match_with_llm(tag.tag_purpose, node.get_content())
+                if similarity_score > SIMILARITY_THRESHOLD:
+                    existing_tag_id = top_node.node_id
                     
-                    is_match = validation_result.get("is_match", False)
-                    update_required = validation_result.get("update_required", False)
-                    justification = validation_result.get("justification", "N/A")
+                    # High similarity detected, merge and update
+                    merge_result = self._merge_tags_with_llm(tag, top_node)
+                    merged_name = merge_result["merged_tag_name"]
+                    merged_purpose = merge_result["merged_tag_purpose"]
 
-                    if update_required and not is_match:
-                        # MODIFIED: Changed ui_logger to audit_logger
-                        self.audit_logger.log(('ERROR', 'LLM contradiction! Forcing similarity=TRUE due to update request.', 'Logic Correction'))
-                        file_logger.warning(f"LOGIC CORRECTION: Forcing similarity for '{tag.tag_purpose}'. Justification: {justification}")
-                        is_match = True
-
-                    if is_match:
-                        existing_tag_id = node.node_id
-                        
-                        if update_required and validation_result.get("suggested_purpose"):
-                            new_purpose = validation_result["suggested_purpose"]
-                            original_metadata = node.metadata or {}
-                            
-                            self.db_collection.delete(ids=[existing_tag_id])
-                            updated_node = TextNode(text=new_purpose, id_=existing_tag_id, metadata=original_metadata)
-                            self.index.insert_nodes([updated_node])
-                            
-                            log_detail = { "action": "Reused with Update", "reused_tag_id": existing_tag_id, "llm_justification": justification, "candidate_purpose": tag.tag_purpose, "updated_purpose": new_purpose }
-                            # MODIFIED: Changed ui_logger to audit_logger
-                            self.audit_logger.log(('OUTPUT', log_detail, "✅ Decision: Reuse & Update"))
-                            file_logger.info(f"ACTION: REUSE-UPDATE. ID: {existing_tag_id}. Reason: {justification}")
-                            updated_tags_details.append(log_detail)
-                        else:
-                             log_detail = { "action": "Reused", "reused_tag_id": existing_tag_id, "llm_justification": justification, "candidate_purpose": tag.tag_purpose, "existing_purpose": node.get_content() }
-                             # MODIFIED: Changed ui_logger to audit_logger
-                             self.audit_logger.log(('OUTPUT', log_detail, "✅ Decision: Reuse"))
-                             file_logger.info(f"ACTION: REUSE. ID: {existing_tag_id}. Reason: {justification}")
-                             reused_tags_details.append(log_detail)
-
-                        final_tag_ids.append(existing_tag_id)
-                        is_reused = True
-                        break 
+                    if not merged_name or not merged_purpose:
+                         self.audit_logger.log(('ERROR', "LLM Merge returned empty fields. Skipping update.", 'Merge Failure'))
                     else:
-                        # MODIFIED: Changed ui_logger to audit_logger
-                        self.audit_logger.log(('NOTE', f"LLM rejected match. Justification: {justification}", "LLM Validation"))
-                
-                if not is_reused:
-                    # MODIFIED: Changed ui_logger to audit_logger
-                    self.audit_logger.log(('NOTE', "No suitable existing tags found after LLM validation.", "Final Decision"))
-            else:
-                # MODIFIED: Changed ui_logger to audit_logger
-                self.audit_logger.log(('NOTE', "No similar tags found in vector search.", "Vector Search"))
+                        original_metadata = top_node.metadata or {}
+                        original_metadata["tag_name"] = merged_name
+                        original_metadata["updated_at"] = datetime.now().isoformat()
+                        
+                        # Perform update by deleting old and inserting new with same ID
+                        self.db_collection.delete(ids=[existing_tag_id])
+                        updated_node = TextNode(text=merged_purpose, id_=existing_tag_id, metadata=original_metadata)
+                        self.index.insert_nodes([updated_node])
+                        
+                        log_detail = { 
+                            "action": "Merged & Updated", 
+                            "updated_tag_id": existing_tag_id, 
+                            "similarity_score": f"{similarity_score:.4f}",
+                            "candidate_purpose": tag.tag_purpose, 
+                            "merged_purpose": merged_purpose,
+                            "merged_name": merged_name
+                        }
+                        self.audit_logger.log(('OUTPUT', log_detail, "✅ Decision: Merge & Update"))
+                        file_logger.info(f"ACTION: UPDATE. ID: {existing_tag_id}. Score: {similarity_score:.4f}")
+                        updated_tags_details.append(log_detail)
+                        final_tag_ids.append(existing_tag_id)
+                        is_handled = True
 
-            if not is_reused:
+            if not is_handled:
+                # This executes if no similar tags were found OR similarity was below threshold
+                self.audit_logger.log(('NOTE', "Similarity score is low or no match found. Creating new tag.", "Final Decision"))
+                
                 new_id = f"T_{uuid.uuid4().hex[:6].upper()}"
                 metadata = {"tag_name": tag.tag_name, "created_at": datetime.now().isoformat()}
                 new_node = TextNode(text=tag.tag_purpose, id_=new_id, metadata=metadata)
                 self.index.insert_nodes([new_node])
                 
                 log_detail = {"new_tag_id": new_id, "tag_name": tag.tag_name, "purpose": tag.tag_purpose}
-                # MODIFIED: Changed ui_logger to audit_logger
                 self.audit_logger.log(('OUTPUT', log_detail, "📝 Decision: Create New Tag"))
                 file_logger.info(f"ACTION: CREATE. New ID: {new_id}. Tag: '{tag.tag_name}'")
                 final_tag_ids.append(new_id)
                 created_tags_details.append(log_detail)
         
-        summary = f"Tag management complete. Reused: {len(reused_tags_details)}, Updated: {len(updated_tags_details)}, Created: {len(created_tags_details)}."
-        # MODIFIED: Changed ui_logger to audit_logger
+        summary = f"Tag management complete. Updated: {len(updated_tags_details)}, Created: {len(created_tags_details)}."
         self.audit_logger.log(('OUTPUT', {"final_summary": summary, "final_ids": final_tag_ids}, "Tool Run Finished"))
         file_logger.info(f"--- Tool Run Finished. Summary: {summary} ---")
-        return {"tag_ids": final_tag_ids, "audit_summary": summary}
+        return {"tag_ids": list(set(final_tag_ids)), "audit_summary": summary}

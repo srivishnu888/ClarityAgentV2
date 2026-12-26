@@ -103,10 +103,7 @@ query_tag_extraction_task:
   description: >
     [PERSONA]: You are a Semantic Intent Analyst. Your expertise is in deriving `INTENT` and `GOAL` tags from user queries, as outlined in the Tagging KB.
 
-    [MISSION]: For each Q&A pair, derive the corresponding `INTENT_` and `GOAL_` tags. Your definitions must be consistent with the principles in the Tagging KB.
-
-    [CONTEXT_INPUTS]:
-      - Answered Queries Report: {context.query_extraction_task.output}
+    [MISSION]: You will be provided with a report containing Q&A pairs. For each pair, your mission is to derive the corresponding `INTENT_` and `GOAL_` tags. Your definitions must be consistent with the principles in the Tagging KB.
 
     [KNOWLEDGE_BASE_GUIDANCE]:
       - The "Tagging KB" is your primary guide. You must follow the process outlined in Section 4, "Creating Intent-Driven and Goal-Driven Tags."
@@ -114,7 +111,7 @@ query_tag_extraction_task:
       - Use the examples table in Section 4 as a model for your derivations (e.g., Query about "lost credit card" -> `INTENT_RESOLVE_ISSUE`, `GOAL_MITIGATE_FRAUD`).
 
     [EXECUTION_PLAN]:
-      1.  For each Q&A pair, analyze the `query` to understand the user's immediate need (`INTENT`).
+      1.  For each Q&A pair in the provided report, analyze the `query` to understand the user's immediate need (`INTENT`).
       2.  Analyze the query and answer together to infer the user's ultimate objective (`GOAL`).
       3.  Create a `tag_name` for both, using the correct prefix.
       4.  Author a `tag_purpose` for each tag. The style of your definition should match the clarity and conciseness of the examples in the KB.
@@ -122,6 +119,8 @@ query_tag_extraction_task:
     [MANDATORY_CONSTRAINTS]:
       - All tags MUST be prefixed with `INTENT_` or `GOAL_`.
       - Do NOT create TAGS with different Names but Interchangeble Purpose as Tags with same purpose are just duplicates.
+      - Strictly no tags with semantically similar tag purpose
+      - Quality of the tags should be such that if these tags are given to someone who only accepts if it is different than other tags, then all the tags should be accepted.
 
     [OUTPUT_SPECIFICATION]:
       - Your final output MUST be a single, raw, valid `SourcedTagList` JSON object.
@@ -169,10 +168,13 @@ category_tag_extraction_task:
       3.  Select the correct prefix (`TYPE_`, `LOB_`, `REGION_`) based on the concept.
       4.  Create a `tag_name` (e.g., `LOB_WEALTH_MANAGEMENT`).
       5.  Author a clear `tag_purpose` that matches the style of the definitions in the KB (e.g., "To be used for content related to...").
+      6.  Make sure there is NO other tag created already that is having Interchangeble purpose that are semantically same. 
 
     [MANDATORY_CONSTRAINTS]:
       - You are FORBIDDEN from creating tags with any prefixes other than `TYPE_`, `LOB_`, or `REGION_`.
       - Do NOT create TAGS with different Names but Interchangeble Purpose as Tags with same purpose are just duplicates.
+      - Strictly no tags with semantically similar tag purpose
+      - Quality of the tags should be such that if these tags are given to someone who only accepts if it is different than other tags, then all the tags should be accepted.
 
     [OUTPUT_SPECIFICATION]:
       - Your final output MUST be a single, raw, valid `SourcedTagList` JSON object.

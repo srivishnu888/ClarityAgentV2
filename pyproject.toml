@@ -20,7 +20,9 @@ dependencies = [
     "ollama",
     "pyyaml",
     "langchain-community",
-    "google-generativeai"
+    "google-generativeai",
+    "streamlit-option-menu",
+    "llama-index-llms-gemini",
 ]
 
 [project.scripts]
