@@ -1,0 +1,33 @@
+[project]
+name = "clarityagent"
+version = "0.1.0"
+description = "clarityagent using crewAI"
+authors = [{ name = "Your Name", email = "you@example.com" }]
+requires-python = ">=3.10,<3.14"
+dependencies = [
+    # Changed to crewai[tools,pdf] to include PDF processing tools
+    "crewai[tools,pdf]>=0.141.0,<1.0.0",
+    "streamlit",
+    "llama-index",
+    "chromadb",
+    "llama-index-vector-stores-chroma",
+    "llama-index-embeddings-ollama",
+    "llama-index-llms-ollama",
+    "pandas",
+    "networkx",
+    "pyvis",
+    "thefuzz",
+    "ollama",
+    "pyyaml",
+    "langchain-community",
+    "google-generativeai"
+]
+
+[project.scripts]
+launch_ui = "clarityagent.ui:run_ui"
+kickoff = "clarityagent.main:kickoff"
+plot = "clarityagent.main:plot"
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"

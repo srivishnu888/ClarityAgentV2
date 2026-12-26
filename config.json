@@ -1,0 +1,8 @@
+{
+    "splitter_type": "sentence",
+    "chunk_size": 400,
+    "enable_overlap": true,
+    "chunk_overlap": 100,
+    "llm_model": "llama3",
+    "summarization_llm": "gemma3:latest"
+}
