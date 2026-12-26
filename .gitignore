@@ -2,3 +2,16 @@
 __pycache__/
 lib/
 .DS_Store
+
+# Local credentials and generated/runtime artifacts
+.env.*
+!.env.example
+/chroma_db*/
+/chromadb-*.lock
+/logs/
+/tag_manager_audit.log
+/process_status.json
+/knowledge_graph.html
+
+# Keep new local input documents out of version control by default.
+/knowledge/*.pdf
