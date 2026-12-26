@@ -1,6 +1,3 @@
-# FILE: clarityagent/src/clarityagent/models/models.py
-# (This file should be updated with the following content)
-
 from pydantic import BaseModel, Field
 from typing import List, Optional, Dict, Any
 from datetime import date
@@ -43,8 +40,10 @@ class StructuredRule(BaseModel):
     rule_name: str = Field(..., description="A concise, descriptive, UPPER_SNAKE_CASE name for the rule (e.g., 'FEE_INCREASE_PLATINUM_CARD_2025').")
     rule_type: str = Field(..., description="The classification of the rule from the BFS Knowledge Base (e.g., 'FEE_ADJUSTMENT', 'ELIGIBILITY_CRITERIA').")
     description: str = Field(..., description="A one-sentence summary in plain English of what the rule does. This is used for semantic search.")
-    effective_date: Optional[date] = Field(None, description="The date the rule becomes active, in YYYY-MM-DD format.")
-    end_date: Optional[date] = Field(None, description="The date the rule expires, in YYYY-MM-DD format. Null if indefinite.")
+    # --- START FIX: Changed 'date' to 'str' to ensure JSON serializability ---
+    effective_date: Optional[str] = Field(None, description="The date the rule becomes active, in YYYY-MM-DD format.")
+    end_date: Optional[str] = Field(None, description="The date the rule expires, in YYYY-MM-DD format. Null if indefinite.")
+    # --- END FIX ---
     applies_to: Optional[List[str]] = Field(None, description="A list of entities this rule applies to (e.g., ['Platinum Rewards Card']).")
     condition: Optional[str] = Field(None, description="A plain English description of the condition that triggers the rule.")
     additional_parameters: Dict[str, Any] = Field(..., description="A machine-readable dictionary for all other specific parameters (e.g., {'max_ltv': 0.95, 'new_fee_usd': 550}).")
@@ -64,14 +63,11 @@ class RetrievalQueryComponents(BaseModel):
     rule_description: str = Field(..., description="A natural language description of a rule to search for in the master rule database.")
     rule_justification: Optional[str] = Field(None, description="The justification for why a rule filter is necessary to answer the query.")
 
-# --- START: CORRECTED ORDER FOR RETRIEVAL MODELS ---
-
-# Define the lightweight SourceNodeInfo first, as it is a dependency.
+# --- Models for Retrieval ---
 class SourceNodeInfo(BaseModel):
     """A lightweight reference to a source node, containing only the ID."""
     ref_doc_id: str = Field(..., description="The unique hash ID of the source chunk.")
 
-# Now, define the FinalAnswer model which can safely reference SourceNodeInfo.
 class FinalAnswer(BaseModel):
     """
     The final, structured output from the retrieval crew, containing the synthesized answer
@@ -79,8 +75,6 @@ class FinalAnswer(BaseModel):
     """
     answer: str = Field(..., description="The synthesized, final answer to the user's query, written in a clear and professional tone.")
     source_nodes: List[SourceNodeInfo] = Field(..., description="A list of lightweight references to the source nodes used to create the answer.")
-    
-# --- END: CORRECTED ORDER FOR RETRIEVAL MODELS --- 
 
 class TemporalContext(BaseModel):
     """A model to hold time-based facts for the answering agent."""
@@ -90,4 +84,3 @@ class TemporalContext(BaseModel):
     current_week_of_year: int = Field(..., description="The current week number of the year (1-52).")
     current_year: int = Field(..., description="The current year.")
     current_financial_quarter: str = Field(..., description="The current financial quarter (e.g., 'Q1', 'Q2').")
-# --- END: NEW MODEL FOR TEMPORAL CONTEXT ---
