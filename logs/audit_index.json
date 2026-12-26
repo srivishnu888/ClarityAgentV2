@@ -1,5 +1,206 @@
 [
   {
+    "ingestion_id": "query_0da92dd3-0c30-4e02-af58-7b55b3f1e639",
+    "start_time": "2025-08-08T01:09:35.171763",
+    "end_time": "2025-08-08T01:09:40.496395",
+    "processing_time_seconds": 5.32,
+    "tag_summary": {
+      "created": 0,
+      "reused": 0,
+      "updated": 0,
+      "tag_ids": [],
+      "total": 0
+    },
+    "rule_summary": {
+      "created": 0,
+      "reused": 0,
+      "updated": 0,
+      "rule_ids": [],
+      "total": 0
+    }
+  },
+  {
+    "ingestion_id": "query_e60cf452-2a3c-4f2a-8b54-af31d949dd82",
+    "start_time": "2025-08-08T01:00:03.835814",
+    "end_time": "2025-08-08T01:00:09.732457",
+    "processing_time_seconds": 5.9,
+    "tag_summary": {
+      "created": 0,
+      "reused": 0,
+      "updated": 0,
+      "tag_ids": [],
+      "total": 0
+    },
+    "rule_summary": {
+      "created": 0,
+      "reused": 0,
+      "updated": 0,
+      "rule_ids": [],
+      "total": 0
+    }
+  },
+  {
+    "ingestion_id": "query_b4da83bf-593d-44c7-bb80-3e11cfba2a3b",
+    "start_time": "2025-08-08T00:52:38.789762",
+    "end_time": "2025-08-08T00:53:53.377760",
+    "processing_time_seconds": 74.59,
+    "tag_summary": {
+      "created": 0,
+      "reused": 0,
+      "updated": 0,
+      "tag_ids": [],
+      "total": 0
+    },
+    "rule_summary": {
+      "created": 0,
+      "reused": 0,
+      "updated": 0,
+      "rule_ids": [],
+      "total": 0
+    }
+  },
+  {
+    "ingestion_id": "486394d4e0f0e012678db7c4b35aa2a6497925297d9e8b5e39395afb5532b0e6",
+    "start_time": "2025-08-07T23:19:11.193659",
+    "end_time": "2025-08-07T23:25:40.234201",
+    "processing_time_seconds": 389.04,
+    "tag_summary": {
+      "created": 2,
+      "reused": 0,
+      "updated": 9,
+      "tag_ids": [
+        "T_BBCCAF",
+        "T_32CEBF",
+        "T_61E6C4",
+        "T_134025",
+        "T_6714A4",
+        "T_E54B2B",
+        "T_78CD96",
+        "T_D451BC"
+      ],
+      "total": 8
+    },
+    "rule_summary": {
+      "created": 0,
+      "reused": 1,
+      "updated": 0,
+      "rule_ids": [
+        "R_513FB9BB"
+      ],
+      "total": 1
+    }
+  },
+  {
+    "ingestion_id": "94d92b797e5a6d3868a6618811e34a0a0a4254f2e20adb1302d64b9d77225db8",
+    "start_time": "2025-08-07T23:05:02.546410",
+    "end_time": "2025-08-07T23:11:56.715410",
+    "processing_time_seconds": 414.17,
+    "tag_summary": {
+      "created": 2,
+      "reused": 0,
+      "updated": 9,
+      "tag_ids": [
+        "T_32CEBF",
+        "T_26C765",
+        "T_72FA2B",
+        "T_B4C3BE",
+        "T_93E742",
+        "T_61E6C4",
+        "T_F54C54"
+      ],
+      "total": 7
+    },
+    "rule_summary": {
+      "created": 0,
+      "reused": 1,
+      "updated": 0,
+      "rule_ids": [
+        "R_60B14E52"
+      ],
+      "total": 1
+    }
+  },
+  {
+    "ingestion_id": "query_a4ebbe84-ccfa-4eed-b72d-030df10bfdc2",
+    "start_time": "2025-08-07T22:55:16.140250",
+    "end_time": "2025-08-07T22:56:06.228597",
+    "processing_time_seconds": 50.09,
+    "tag_summary": {
+      "created": 0,
+      "reused": 0,
+      "updated": 0,
+      "tag_ids": [],
+      "total": 0
+    },
+    "rule_summary": {
+      "created": 0,
+      "reused": 0,
+      "updated": 0,
+      "rule_ids": [],
+      "total": 0
+    }
+  },
+  {
+    "ingestion_id": "query_991e5d68-6e65-459c-a120-7ea1e668de23",
+    "start_time": "2025-08-07T22:52:48.771437",
+    "end_time": "2025-08-07T22:54:01.192407",
+    "processing_time_seconds": 72.42,
+    "tag_summary": {
+      "created": 0,
+      "reused": 0,
+      "updated": 0,
+      "tag_ids": [],
+      "total": 0
+    },
+    "rule_summary": {
+      "created": 0,
+      "reused": 0,
+      "updated": 0,
+      "rule_ids": [],
+      "total": 0
+    }
+  },
+  {
+    "ingestion_id": "query_dd89fa8a-64e2-4c07-b082-372be523c159",
+    "start_time": "2025-08-07T22:48:06.434140",
+    "end_time": "2025-08-07T22:48:09.121529",
+    "processing_time_seconds": 2.69,
+    "tag_summary": {
+      "created": 0,
+      "reused": 0,
+      "updated": 0,
+      "tag_ids": [],
+      "total": 0
+    },
+    "rule_summary": {
+      "created": 0,
+      "reused": 0,
+      "updated": 0,
+      "rule_ids": [],
+      "total": 0
+    }
+  },
+  {
+    "ingestion_id": "query_09597ef5-36e8-4b68-b506-c8404924f7bd",
+    "start_time": "2025-08-07T22:44:25.982631",
+    "end_time": "2025-08-07T22:45:53.581046",
+    "processing_time_seconds": 87.6,
+    "tag_summary": {
+      "created": 0,
+      "reused": 0,
+      "updated": 0,
+      "tag_ids": [],
+      "total": 0
+    },
+    "rule_summary": {
+      "created": 0,
+      "reused": 0,
+      "updated": 0,
+      "rule_ids": [],
+      "total": 0
+    }
+  },
+  {
     "ingestion_id": "query_57da9a70-eb77-41ca-82fc-bf793662505e",
     "start_time": "2025-08-07T22:34:44.706237",
     "end_time": "2025-08-07T22:36:14.856453",

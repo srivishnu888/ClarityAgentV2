@@ -1,0 +1,32 @@
+{
+  "ingestion_id": "query_e60cf452-2a3c-4f2a-8b54-af31d949dd82",
+  "start_time": "2025-08-08T01:00:03.835814",
+  "end_time": "2025-08-08T01:00:09.732457",
+  "processing_time_seconds": 5.9,
+  "tag_summary": {
+    "created": 0,
+    "reused": 0,
+    "updated": 0,
+    "tag_ids": [],
+    "total": 0
+  },
+  "rule_summary": {
+    "created": 0,
+    "reused": 0,
+    "updated": 0,
+    "rule_ids": [],
+    "total": 0
+  },
+  "log_entries": [
+    [
+      "NOTE",
+      "Starting Retrieval using Clarity Agent Crew...",
+      "Execution Mode"
+    ],
+    [
+      "ERROR",
+      "Error during retrieval: timed out in upsert.",
+      "Flow Execution Failed"
+    ]
+  ]
+}

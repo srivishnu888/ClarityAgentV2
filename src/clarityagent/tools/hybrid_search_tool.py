@@ -69,7 +69,6 @@ class HybridSearchTool(BaseTool):
         # --- START: NEW PRIORITIZED FILTERING LOGIC ---
         if rule_ids:
             # If rule_ids are provided, they take precedence. Filter ONLY on rules.
-            #log(f"PRIORITY MODE: Filtering with RULE IDs only: {rule_ids}", "DEBUG: Filter Strategy")
             
             for node in source_nodes:
                 node_id = node.metadata.get('ref_doc_id', 'UNKNOWN_ID')
@@ -83,14 +82,13 @@ class HybridSearchTool(BaseTool):
                     pass # Keep match_found as False if metadata is malformed
 
                 if match_found:
-                    log(f"✅ KEPT Chunk {node_id}. Reason: Matched a required Rule ID.", "DEBUG: Filter Decision")
+
                     filtered_nodes.append(node)
-                else:
-                    log(f"❌ SKIPPED Chunk {node_id}. Did not contain any of the required Rule IDs.", "DEBUG: Filter Decision")
+
 
         elif tag_ids:
             # If no rule_ids are provided, fall back to filtering ONLY on tags.
-            log(f"FALLBACK MODE: Filtering with TAG IDs only: {tag_ids}", "DEBUG: Filter Strategy")
+            
             
             for node in source_nodes:
                 node_id = node.metadata.get('ref_doc_id', 'UNKNOWN_ID')
@@ -104,17 +102,15 @@ class HybridSearchTool(BaseTool):
                     pass # Keep match_found as False if metadata is malformed
 
                 if match_found:
-                    log(f"✅ KEPT Chunk {node_id}. Reason: Matched a required Tag ID.", "DEBUG: Filter Decision")
+                    
                     filtered_nodes.append(node)
-                else:
-                    log(f"❌ SKIPPED Chunk {node_id}. Did not contain any of the required Tag IDs.", "DEBUG: Filter Decision")
+
         else:
             # If no filters are provided at all, keep all semantically similar candidates.
-            log("No filters (tags or rules) were provided. Keeping all candidates.", "DEBUG: Filter Strategy")
             filtered_nodes = source_nodes
         # --- END: NEW PRIORITIZED FILTERING LOGIC ---
         
-        #log(f"Got {len(filtered_nodes)} chunks after applying filters.", "Tool Step 2: Metadata Filtering")
+        log(f"Got {len(filtered_nodes)} chunks after applying filters.", "Tool Step 2: Metadata Filtering")
         
         if not filtered_nodes:
             return {
@@ -122,12 +118,12 @@ class HybridSearchTool(BaseTool):
                 "temporal_context": self._get_temporal_context()
             }
 
-        #log("De-duplicating and formatting final results...", "Tool Step 3: Final Processing")
+        log("De-duplicating and formatting final results...", "Tool Step 3: Final Processing")
         unique_nodes = {node.metadata.get('ref_doc_id'): node for node in filtered_nodes if node.metadata.get('ref_doc_id')}
         retrieved_nodes_result = [{"score": node.get_score(), "content": node.get_content(), "metadata": node.metadata} for node in unique_nodes.values()]
         
         temporal_context_result = self._get_temporal_context()
-        #log(f"Generated temporal context: {temporal_context_result['current_date']}", "Tool Step 4: Context Enrichment")
+        log(f"Generated temporal context: {temporal_context_result['current_date']}", "Tool Step 4: Context Enrichment")
 
         final_output = {
             "retrieved_nodes": retrieved_nodes_result,

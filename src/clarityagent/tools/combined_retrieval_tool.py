@@ -124,10 +124,10 @@ class CombinedRetrievalTool(BaseTool):
             print("  No tags found.")
         else:
             for tag in tags_found:
-                status = "PASS" if tag['verified_score'] > 0.68 else "FAIL"
+                status = "PASS" if tag['verified_score'] > 0.62 else "FAIL"
                 print(f"  - Query: \"{tag['query_purpose']}\"")
                 print(f"    - Found: \"{tag['found_text']}\" (ID: {tag['id']})")
-                print(f"    - Scores -> Verified: {tag['verified_score']:.4f} [Threshold > 0.68 -> {status}]")
+                print(f"    - Scores -> Verified: {tag['verified_score']:.4f} [Threshold > 0.62 -> {status}]")
 
         print("\n" + "-"*50); print(f"\n[RESULTS] Rules Found:")
         if not rules_found:
@@ -145,7 +145,7 @@ class CombinedRetrievalTool(BaseTool):
 
         print("\n" + "="*50 + "\n")
         
-        tag_ids = [item['id'] for item in tags_found if item['verified_score'] > 0.68]
+        tag_ids = [item['id'] for item in tags_found if item['verified_score'] > 0.62]
         rule_ids = [item['id'] for item in rules_found if item['verified_score'] > 0.7]
         
         return {

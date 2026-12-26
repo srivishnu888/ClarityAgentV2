@@ -33,6 +33,7 @@ filter_generation_task:
         - TYPE tags are very important as Meeting and Report type might talk about same things but the context would be different. So, Identify the multiple TYPE tags related to the Core of the Query to be able to apply type filter.
         - ALSO Identity the Core Entities the question is depending on which could alter the perspective of the answer if ignore, and frame tags for these core entities.
         - What is the `LOB_` (Line of Business) or `REGION_` involved? (e.g., Wealth Management, Commercial Banking, EMEA).
+        - Have the tag_purpose very detailed and rich to match the closest tag possible and not to miss any relevant tag due to lack of enough information in purpose to match.
     3.  **Synthesize `tag_purposes`:** Create 5-7 descriptive sentences for the `tag_purposes` list. These sentences should be the *definitions* of the tags you identified in steps 1 and 2. This is how you find matching tags in the database.
     4.  **Generate `rule_description`:** ONLY if the query implies a specific, conditional business rule (e.g., "What is the maximum LTV for..."), generate a natural language description of that rule. Otherwise, leave it null. This is a very important filter which overrides everyother filters, so generate this only when you know for sure that the User query demands Rule specific chunks.
           - If it is decided to generate a rule description when the user query demands rule specific chunks then have the description elaborated and detailed to find a perfect match.

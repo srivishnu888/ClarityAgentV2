@@ -6,7 +6,7 @@ from collections import defaultdict
 # The maximum number of chunks an ID can be associated with to be considered 'unique'.
 # A threshold of 1 means the ID must be attached to only a single chunk.
 # A threshold of 2 means the ID can be attached to one or two chunks.
-UNIQUENESS_THRESHOLD = 1
+UNIQUENESS_THRESHOLD = 50
 
 # --- DATABASE SETTINGS ---
 DB_PATH = "./chroma_db_main_rag"
