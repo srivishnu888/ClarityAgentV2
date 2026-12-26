@@ -54,3 +54,9 @@ For support, questions, or feedback regarding the {{crew_name}} Crew or crewAI.
 - [Chat with our docs](https://chatg.pt/DWjSBZn)
 
 Let's create wonders together with the power and simplicity of crewAI.
+
+## Local runtime data
+
+Vector databases, audit logs, lock files, process status and generated graph output are local runtime artifacts and are not committed. A fresh checkout starts without indexed documents or previous audit sessions. Process a document through the application to populate its local Chroma collections; the application recreates its runtime directories and logs as required.
+
+The reference knowledge PDFs in `knowledge/` are inputs used by the crews, not generated output. New local PDF inputs are ignored by default; only explicitly approved public examples should be tracked.
