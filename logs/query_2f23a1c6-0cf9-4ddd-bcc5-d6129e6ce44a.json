@@ -1,0 +1,35 @@
+{
+  "ingestion_id": "query_2f23a1c6-0cf9-4ddd-bcc5-d6129e6ce44a",
+  "start_time": "2025-08-06T12:26:04.126735",
+  "end_time": "2025-08-06T12:26:07.001608",
+  "processing_time_seconds": 2.87,
+  "tag_summary": {
+    "created": 0,
+    "reused": 0,
+    "updated": 0,
+    "tag_ids": []
+  },
+  "rule_summary": {
+    "created": 0,
+    "reused": 0,
+    "updated": 0,
+    "rule_ids": []
+  },
+  "log_entries": [
+    [
+      "NOTE",
+      "Starting Normal RAG Retrieval...",
+      "Execution Mode"
+    ],
+    [
+      "NOTE",
+      "Retrieved 18 chunks from vector store.",
+      "Normal RAG"
+    ],
+    [
+      "NOTE",
+      "Synthesizing final answer with Gemini...",
+      "Normal RAG"
+    ]
+  ]
+}

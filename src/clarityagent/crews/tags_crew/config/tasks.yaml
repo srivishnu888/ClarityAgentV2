@@ -161,6 +161,8 @@ category_tag_extraction_task:
       - Your tags must follow the Guiding Principles in Section 2: Clarity, Simplicity, Consistency, Reusability.
       - Your tags MUST use the prefixes defined in Section 3: `TYPE_`, `LOB_`, or `REGION_`.
       - The example tags and purposes in this section are your quality benchmark.
+      - TYPE tags are very important as Meeting and Report type might talk about same things but the context would be different. So, create TYPE tags very carefully and clearly and avoid diluting tags by each other.
+      - ALSO Identity the Core Entities the question is depending on which could alter the perspective of the answer if ignore, and frame tags for these core entities.
 
     [EXECUTION_PLAN]:
       1.  Identify the main subjects, concepts, products, or locations in the `chunk`.

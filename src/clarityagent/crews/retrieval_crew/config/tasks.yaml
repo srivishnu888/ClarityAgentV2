@@ -5,9 +5,14 @@ query_enhancement_task:
   description: >
     Your task is to analyze the user's [ORIGINAL_QUERY] and rewrite it into a more detailed and explicit query for a semantic search engine, following the provided guidance.
     [GUIDANCE]: Expand acronyms, specify document types, incorporate synonyms, and clarify the user's intent.
+
+    [MANDATORY OUTPUT SPECIFICATION]:
+    - Your FINAL output MUST BE a single, raw, plain text string.
+    - DO NOT wrap the output in JSON, a dictionary, or markdown code fences.
+
     [ORIGINAL_QUERY]: {query}
   expected_output: >
-    A single, comprehensive string containing the enhanced query.
+    A single, comprehensive string containing the enhanced query. For example: "Find all meeting minutes and related policy documents from the October 28th, 2025 meeting regarding the Platinum Card, including any notes, transcripts, or discussions about the financial P&L model and the potential cost assessment of the new Dining Credit benefit."
 
 filter_generation_task:
   description: >
@@ -15,13 +20,16 @@ filter_generation_task:
 
     [KNOWLEDGE_BASE_GUIDANCE]:
     - The "Tagging KB" is your operational manual. You MUST structure your analysis around the tag types defined within it: `INTENT_`, `GOAL_`, `TYPE_`, `LOB_`, `REGION_`.
+    - The TAGS main purpose to facilitate the filtered no noise chunks that address the core of the User Query.
 
     [EXECUTION STEPS]:
     1.  **Analyze Intent & Goal:**
         - What is the user's immediate action or `INTENT`? (e.g., "to assess eligibility," "to find a definition," "to understand a process").
         - What is the user's broader `GOAL`? (e.g., "to secure funding," "to mitigate risk," "to ensure compliance").
     2.  **Analyze Categories & Entities:**
-        - What is the primary `TYPE_` of information being requested? (e.g., a policy, a meeting minute, a report).
+        - What is the primary `TYPE_` of information being requested? (e.g., a policy, a meeting minute, a report). 
+        - TYPE tags are very important as Meeting and Report type might talk about same things but the context would be different. So, Identify the multiple TYPE tags related to the Core of the Query to be able to apply type filter.
+        - ALSO Identity the Core Entities the question is depending on which could alter the perspective of the answer if ignore, and frame tags for these core entities.
         - What is the `LOB_` (Line of Business) or `REGION_` involved? (e.g., Wealth Management, Commercial Banking, EMEA).
     3.  **Synthesize `tag_purposes`:** Create 5-7 descriptive sentences for the `tag_purposes` list. These sentences should be the *definitions* of the tags you identified in steps 1 and 2. This is how you find matching tags in the database.
     4.  **Generate `rule_description`:** ONLY if the query implies a specific, conditional business rule (e.g., "What is the maximum LTV for..."), generate a natural language description of that rule. Otherwise, leave it null.
@@ -44,18 +52,28 @@ filter_generation_task:
 
 answer_synthesis_task:
   description: >
-    [MISSION]: Your mission is to provide a definitive, clear, and detailed "Answer-First" response to the user's [ORIGINAL_QUERY], and then perfectly format your final output as a `FinalAnswer` JSON object.
+    [MISSION]: Your mission is to provide a clear, and detailed "Answer-First" response to the user's [ORIGINAL_QUERY] by understading the intenttion and Goal behind the query, and then perfectly format your final output as a `FinalAnswer` JSON object.
 
+    [MOTTO]
+    - Respect User Intentions behind the query.
+    - Act as supportive expert Assistant but Human asking the query is always a better expert.
+    - Make sure the first part of the answer directly addesses the core of the users [ORIGINAL_QUERY], addressing the core of the query directly.
+    - Any Additonal information I add to the second part of the answer would be supportive but not confusing or deviating from the scope of [ORIGINAL_QUERY]
+    - Any Statements in my Answer will be fact checked against all the available chunks to resolve any conflicting sources and highlight them with justification.
+    - Do NOT give definitive statements when there is not justification or evidence available to support it.
+    
     [EXECUTION & FORMATTING STEPS]:
     1.  **Call Hybrid Search Tool:** You MUST call the `Hybrid Search Tool` with the following precise inputs:
         - `enhanced_query`: {context.query_enhancement_task.output}
         - `tag_ids`: {context.filter_generation_task.output[retrieved_tag_ids]}
         - `rule_ids`: {context.filter_generation_task.output[retrieved_rule_ids]}
-    2.  **Analyze Context:** The tool will return a single dictionary with two keys: `retrieved_nodes` and `temporal_context`. This is your ONLY context.
+    2.  **Analyze Query:** Analyze the [ORIGINAL_QUERY] and identify the core entities, user intentions, Scope of the question, identified borders like Projects etc.
+    2.  **Analyze Context:** The tool will return a single dictionary with two keys: `retrieved_nodes` and `temporal_context`. This is your ONLY context. Analyze this context from the [ORIGINAL_QUERY] analysis perspective.
     3.  **Formulate High-Quality Answer:** You MUST use the `temporal_context` to frame your answer. For example, when discussing a retrieved document, you should state that "According to a policy from a previous year, which should be evaluated against the current date of {temporal_context.current_date}, the rule is...". This demonstrates awareness that the information may or may not be current. Based on BOTH the `retrieved_nodes` and the `temporal_context`, write the comprehensive text for the `answer` field.
     4.  **Construct Final JSON:** Create a JSON object with two keys:
         - `answer`: The detailed, temporally-aware string answer you just synthesized.
-        - `source_nodes`: Create a NEW list. For each node in the `retrieved_nodes` list (from the tool output), extract ONLY the `ref_doc_id` from its metadata.
+        - `source_nodes`: Create a NEW list. For each node in the `retrieved_nodes` list from the tool output, you MUST create a dictionary with a single key "ref_doc_id".
+          **EXAMPLE of the correct structure for EACH item in the list:** `{"ref_doc_id": "the_actual_id_from_metadata"}`
 
     [MANDATORY OUTPUT SPECIFICATION]:
       - Your final output MUST BE a single, raw, valid JSON object and nothing else.

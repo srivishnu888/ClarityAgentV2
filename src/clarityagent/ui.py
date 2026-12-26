@@ -1,5 +1,5 @@
 # FILE: clarityagent/src/clarityagent/ui.py
-# (This is the complete, final version with the robust re-attachment logic)
+# (This version fixes the 'chromadb' NameError and includes the delete chunk feature)
 
 import streamlit as st
 import threading
@@ -10,6 +10,7 @@ import os
 import pandas as pd
 import traceback
 import hashlib
+import chromadb # <-- THE CRITICAL FIX: Import is now at the top level
 from clarityagent.main import ChunkingFlow
 from clarityagent.config import load_config, save_config, get_ollama_models
 from clarityagent.logger import AuditLogger
@@ -28,6 +29,16 @@ from clarityagent.ui_utils import (
 st.set_page_config(layout="wide", page_title="ClarityAgent RAG System")
 INDEX_FILE = os.path.join(LOG_DIR, "audit_index.json")
 PROCESS_STATUS_FILE = "process_status.json"
+
+def delete_chunk_from_db(chunk_id: str):
+    """Connects to ChromaDB and deletes a single chunk by its ID."""
+    try:
+        db = chromadb.PersistentClient(path="./chroma_db_main_rag")
+        collection = db.get_collection("clarity_agent_smart_chunks")
+        collection.delete(ids=[chunk_id])
+        return True, None
+    except Exception as e:
+        return False, str(e)
 
 @st.cache_data(ttl=30)
 def load_audit_index():
@@ -76,41 +87,29 @@ def run_clarity_flow_thread(user_text: str, ingestion_id: str):
 def run_ui():
     st.title("ClarityAgent RAG System")
     
-    # --- START: ROBUST INITIALIZATION LOGIC ---
     if 'initialized' not in st.session_state:
         st.session_state.flow_running = False
         st.session_state.ingestion_id = None
-        
         if os.path.exists(PROCESS_STATUS_FILE):
             try:
                 with open(PROCESS_STATUS_FILE, 'r') as f:
                     status = json.load(f)
                     ingestion_id = status.get("current_ingestion_id")
                     if ingestion_id:
-                        # Validate if the process is actually finished by checking its log file
                         log_file_path = os.path.join(LOG_DIR, f"{ingestion_id}.json")
                         is_finished = False
                         if os.path.exists(log_file_path):
                             with open(log_file_path, 'r') as log_f:
                                 log_data = json.load(log_f)
-                                if log_data.get("end_time"):
-                                    is_finished = True
-                        
+                                if log_data.get("end_time"): is_finished = True
                         if not is_finished:
-                            # If not finished, re-attach to the running process
                             st.session_state.flow_running = True
                             st.session_state.ingestion_id = ingestion_id
                         else:
-                            # If it is finished, the status file is stale. Clean it up.
-                            with open(PROCESS_STATUS_FILE, 'w') as f_clean:
-                                json.dump({}, f_clean)
+                            with open(PROCESS_STATUS_FILE, 'w') as f_clean: json.dump({}, f_clean)
             except (json.JSONDecodeError, FileNotFoundError):
-                 # If file is corrupt or unreadable, reset state
-                with open(PROCESS_STATUS_FILE, 'w') as f_clean:
-                    json.dump({}, f_clean)
-
+                with open(PROCESS_STATUS_FILE, 'w') as f_clean: json.dump({}, f_clean)
         st.session_state.initialized = True
-    # --- END: ROBUST INITIALIZATION LOGIC ---
 
     if 'selected_ingestion_id' not in st.session_state: st.session_state.selected_ingestion_id = None
     
@@ -126,6 +125,17 @@ def run_ui():
     
     if selected_tab == "Process Document":
         st.header("1. Input Document")
+        if st.session_state.flow_running:
+            st.warning("A process is currently running. You can monitor it below.")
+            if st.button("Force Reset Application State", type="secondary"):
+                if os.path.exists(PROCESS_STATUS_FILE):
+                    with open(PROCESS_STATUS_FILE, 'w') as f:
+                        json.dump({}, f)
+                st.session_state.flow_running = False
+                st.session_state.ingestion_id = None
+                st.toast("Application state has been reset.", icon="✅")
+                time.sleep(1)
+                st.rerun()
         user_text = st.text_area("Paste the full document text below", height=200, label_visibility="collapsed")
         if st.button("Start Processing", disabled=st.session_state.flow_running, type="primary"):
             if user_text:
@@ -173,14 +183,12 @@ def run_ui():
     elif selected_tab == "Clarity Retrieval":
         render_retrieval_tab()
 
-    # ... (All other tabs remain unchanged) ...
     elif selected_tab == "View Smart Chunks":
         st.header("Final 'Smart Chunks' Database")
         st.info("This view shows each unique chunk stored in the vector database, along with its associated metadata.")
         c1, c2 = st.columns(2)
         if c1.button("Load/Refresh Smart Chunks", key="refresh_smart_chunks"):
             try:
-                import chromadb
                 db = chromadb.PersistentClient(path="./chroma_db_main_rag")
                 collection = db.get_collection("clarity_agent_smart_chunks")
                 data = collection.get(include=["documents", "metadatas"])
@@ -209,17 +217,41 @@ def run_ui():
                 st.session_state.smart_chunks_data = pd.DataFrame()
         if c2.button("Clear Smart Chunks Database", key="clear_chunks", type="primary"):
             try:
-                import chromadb
                 db = chromadb.PersistentClient(path="./chroma_db_main_rag")
                 db.delete_collection(name="clarity_agent_smart_chunks")
                 st.toast("Smart Chunks database cleared!", icon="✅")
-                if 'smart_chunks_data' in st.session_state: st.session_state.smart_chunks_data = pd.DataFrame()
+                if 'smart_chunks_data' in st.session_state: del st.session_state.smart_chunks_data
                 st.rerun()
             except ValueError: st.toast("Smart Chunks database was already empty.", icon="ℹ️")
             except Exception as e: st.error(f"Failed to clear database: {e}")
+        
+        st.divider()
         if 'smart_chunks_data' in st.session_state and not st.session_state.smart_chunks_data.empty:
-            st.info(f"Displaying {len(st.session_state.smart_chunks_data)} unique smart chunks.")
-            st.dataframe(st.session_state.smart_chunks_data, use_container_width=True, hide_index=True)
+            df = st.session_state.smart_chunks_data
+            st.info(f"Displaying {len(df)} unique smart chunks.")
+            header_cols = st.columns([3, 6, 1])
+            header_cols[0].markdown("**Chunk Hash**")
+            header_cols[1].markdown("**Content & Metadata**")
+            header_cols[2].markdown("**Action**")
+            for index, row in df.iterrows():
+                col1, col2, col3 = st.columns([3, 6, 1])
+                with col1:
+                    st.code(row["Chunk Hash"])
+                with col2:
+                    with st.expander("View Chunk Details", expanded=False):
+                        st.markdown("**Content:**"); st.text(row["Text"])
+                        st.markdown("**Tag IDs:**"); st.json(row["Tag IDs"])
+                        st.markdown("**Rule IDs:**"); st.json(row["Rule IDs"])
+                with col3:
+                    if st.button("🗑️", key=f"delete_{row['Chunk Hash']}", help="Delete this chunk permanently"):
+                        success, error_msg = delete_chunk_from_db(row['Chunk Hash'])
+                        if success:
+                            st.toast(f"Chunk deleted successfully!", icon="✅")
+                            if 'smart_chunks_data' in st.session_state: del st.session_state.smart_chunks_data
+                            time.sleep(1)
+                            st.rerun()
+                        else:
+                            st.error(f"Failed to delete chunk: {error_msg}")
         else:
             st.warning("No data to display. Ingest a document and then click 'Load/Refresh' to view database content.")
 
@@ -228,7 +260,6 @@ def run_ui():
         c1, c2 = st.columns(2)
         if c1.button("Load/Refresh Tags", key="refresh_tags"):
             try:
-                import chromadb
                 db = chromadb.PersistentClient(path="./chroma_db_main_rag")
                 collection = db.get_collection("master_tags")
                 data = collection.get(include=["metadatas", "documents"])
@@ -240,7 +271,6 @@ def run_ui():
             except Exception as e: st.error(f"Error loading data: {e}"); st.session_state.tags_data = pd.DataFrame()
         if c2.button("Clear Tags Database", key="clear_tags", type="primary"):
             try:
-                import chromadb
                 db = chromadb.PersistentClient(path="./chroma_db_main_rag")
                 db.delete_collection(name="master_tags")
                 st.toast("Tags database cleared!", icon="✅"); st.session_state.tags_data = pd.DataFrame()
@@ -256,7 +286,6 @@ def run_ui():
         c1, c2 = st.columns(2)
         if c1.button("Load/Refresh Rules", key="refresh_rules"):
             try:
-                import chromadb
                 db = chromadb.PersistentClient(path="./chroma_db_main_rag")
                 collection = db.get_collection("master_rules")
                 data = collection.get(include=["metadatas", "documents"])
@@ -268,7 +297,6 @@ def run_ui():
             except Exception as e: st.error(f"Error loading data: {e}"); st.session_state.rules_data = pd.DataFrame()
         if c2.button("Clear Rules Database", key="clear_rules", type="primary"):
             try:
-                import chromadb
                 db = chromadb.PersistentClient(path="./chroma_db_main_rag")
                 db.delete_collection(name="master_rules")
                 st.toast("Rules database cleared!", icon="✅"); st.session_state.rules_data = pd.DataFrame()

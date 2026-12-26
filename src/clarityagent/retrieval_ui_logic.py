@@ -1,5 +1,5 @@
 # FILE: clarityagent/src/clarityagent/retrieval_ui_logic.py
-# (This version is based on the original working code and adds animated status updates)
+# (This version includes the toggle for retrieval mode)
 
 import streamlit as st
 import time
@@ -9,7 +9,6 @@ from queue import Queue, Empty
 from clarityagent.retrieval_flow import RetrievalFlow
 from clarityagent.ui_utils import discover_crews_and_agents, load_and_parse_live_log, render_log_entry_ui
 
-# --- START: CSS for the "jumping dots" animation ---
 JUMPING_DOTS_CSS = """
 <style>
     @keyframes jump {
@@ -29,18 +28,19 @@ JUMPING_DOTS_CSS = """
     .jumping-dots span:nth-child(3) { animation-delay: 0.4s; }
 </style>
 """
-# --- END: CSS for the animation ---
 
 @st.cache_resource
 def get_retrieval_flow():
-    """Initializes and returns the RetrievalFlow object, cached for the session."""
     return RetrievalFlow()
 
 def render_retrieval_tab():
     st.header("Clarity Retrieval Chat")
-    
-    # Inject the CSS for the animation into the page
     st.markdown(JUMPING_DOTS_CSS, unsafe_allow_html=True)
+
+    # --- START: Initialize session state for the toggle ---
+    if "retrieval_mode_is_clarity" not in st.session_state:
+        st.session_state.retrieval_mode_is_clarity = True
+    # --- END: Initialize session state ---
 
     if "messages" not in st.session_state:
         st.session_state.messages = [{"role": "assistant", "content": "How can I help you analyze your documents?"}]
@@ -53,6 +53,15 @@ def render_retrieval_tab():
     if "result_queue" not in st.session_state:
         st.session_state.result_queue = Queue()
 
+    # --- START: Add the toggle to the UI ---
+    st.toggle(
+        "Use Clarity Agent Retrieval",
+        value=st.session_state.retrieval_mode_is_clarity,
+        key="retrieval_mode_is_clarity",
+        help="ON: Use the multi-agent crew for deep analysis. OFF: Use a faster, standard RAG pipeline."
+    )
+    # --- END: Add the toggle ---
+
     chat_col, sources_col = st.columns(2)
 
     with chat_col:
@@ -61,7 +70,6 @@ def render_retrieval_tab():
         with chat_container:
             for message in st.session_state.messages:
                 with st.chat_message(message["role"]):
-                    # Use unsafe_allow_html to render the animation's HTML
                     st.markdown(message["content"], unsafe_allow_html=True)
 
         with st.form(key="chat_input_form", clear_on_submit=True):
@@ -70,27 +78,30 @@ def render_retrieval_tab():
 
             if submitted and prompt and not st.session_state.processing:
                 st.session_state.messages.append({"role": "user", "content": prompt})
-                # --- CHANGE 1: Use an HTML string for the initial status message ---
-                initial_status_html = 'Status: Enhancing query... <span class="jumping-dots"><span></span><span></span><span></span></span>'
+                
+                initial_status_html = 'Status: Processing your query... <span class="jumping-dots"><span></span><span></span><span></span></span>'
                 st.session_state.messages.append({"role": "assistant", "content": initial_status_html})
-                # --- END CHANGE 1 ---
+                
                 st.session_state.retrieved_chunks = []
                 st.session_state.processing = True
                 
                 query_id = f"query_{uuid.uuid4()}"
                 st.session_state.current_query_log_id = query_id
                 
-                def run_query_in_thread(q, p, q_id, state):
+                # --- START: Pass the retrieval mode to the thread ---
+                retrieval_mode = "clarity_agent" if st.session_state.retrieval_mode_is_clarity else "normal"
+
+                def run_query_in_thread(q, p, q_id, r_mode, state):
                     flow = get_retrieval_flow()
-                    result = flow.run_query(p, q_id, state)
+                    result = flow.run_query(p, q_id, r_mode, state)
                     q.put(result)
 
-                thread = threading.Thread(target=run_query_in_thread, args=(st.session_state.result_queue, prompt, query_id, st.session_state))
+                thread = threading.Thread(target=run_query_in_thread, args=(st.session_state.result_queue, prompt, query_id, retrieval_mode, st.session_state))
+                # --- END: Pass the retrieval mode ---
                 thread.start()
                 st.rerun()
 
     with sources_col:
-        # ... (Source rendering logic is unchanged and correct)
         st.subheader("Sourced Chunks")
         if st.session_state.retrieved_chunks:
             for i, node in enumerate(st.session_state.retrieved_chunks):
@@ -108,8 +119,15 @@ def render_retrieval_tab():
                         else: st.info("No rules were associated.", icon="ℹ️")
 
     st.divider()
-    st.subheader("Agent Workstream for Last Answer")
-    workstream_placeholder = st.empty()
+    
+    # --- START: Conditionally render the Workstream ---
+    if st.session_state.retrieval_mode_is_clarity:
+        st.subheader("Agent Workstream for Last Answer")
+        workstream_placeholder = st.empty()
+    else:
+        st.subheader("Execution Log")
+        workstream_placeholder = st.empty()
+    # --- END: Conditionally render the Workstream ---
 
     if st.session_state.processing:
         try:
@@ -130,10 +148,8 @@ def render_retrieval_tab():
                     retrieval_crew_structure = {'retrieval_crew': crew_structure.get('retrieval_crew', {})}
                     log_data, parsed_log = load_and_parse_live_log(st.session_state.current_query_log_id, retrieval_crew_structure)
                     
-                    # --- CHANGE 2: Add logic to update the status message ---
                     status_updated = False
-                    if log_data:
-                        # Determine current status based on the last agent assigned
+                    if log_data and st.session_state.retrieval_mode_is_clarity:
                         current_status = "Enhancing query..."
                         for _, _, title in reversed(log_data.get("log_entries", [])):
                             if "Agent Assigned:" in title:
@@ -148,47 +164,53 @@ def render_retrieval_tab():
                         if st.session_state.messages[-1].get("content") != new_status_html:
                             st.session_state.messages[-1]["content"] = new_status_html
                             status_updated = True
-                    # --- END CHANGE 2 ---
                     
                     if parsed_log:
-                         agents = parsed_log.get('retrieval_crew', {})
-                         for agent_role, data in agents.items():
-                            if data["logs"] or data["output"]:
-                                deliberation_col, output_col = st.columns(2)
-                                with deliberation_col:
-                                    st.markdown(f"**Agent Deliberation:** `{agent_role}`")
-                                    for log_tuple in data["logs"]: render_log_entry_ui(log_tuple, is_output=False)
-                                with output_col:
-                                    st.markdown(f"**Agent Final Output:** `{agent_role}`")
-                                    if data["output"]: render_log_entry_ui(data["output"], is_output=True)
+                         # --- START: Only show agent details for Clarity mode ---
+                         if st.session_state.retrieval_mode_is_clarity:
+                            agents = parsed_log.get('retrieval_crew', {})
+                            for agent_role, data in agents.items():
+                                if data["logs"] or data["output"]:
+                                    deliberation_col, output_col = st.columns(2)
+                                    with deliberation_col:
+                                        st.markdown(f"**Agent Deliberation:** `{agent_role}`")
+                                        for log_tuple in data["logs"]: render_log_entry_ui(log_tuple, is_output=False)
+                                    with output_col:
+                                        st.markdown(f"**Agent Final Output:** `{agent_role}`")
+                                        if data["output"]: render_log_entry_ui(data["output"], is_output=True)
+                         else: # For normal mode, show a simple log
+                            for log_tuple in log_data.get("log_entries", []):
+                                render_log_entry_ui(log_tuple, is_output=True)
+                         # --- END: Only show agent details ---
                 else:
-                    st.info("The agent workstream will appear here as the query is processed...")
+                    st.info("The execution log will appear here as the query is processed...")
             
-            # --- CHANGE 3: Control the rerun loop ---
             if status_updated:
-                st.rerun() # Rerun immediately to show the new status text
-            else:
-                time.sleep(1.5) # Otherwise, wait before polling again
                 st.rerun()
-            # --- END CHANGE 3 ---
+            else:
+                time.sleep(1.5)
+                st.rerun()
     
     elif st.session_state.current_query_log_id:
-        # ... (This final rendering block is unchanged and correct)
         with workstream_placeholder.container():
             crew_structure = discover_crews_and_agents()
             retrieval_crew_structure = {'retrieval_crew': crew_structure.get('retrieval_crew', {})}
-            _, parsed_log = load_and_parse_live_log(st.session_state.current_query_log_id, retrieval_crew_structure)
+            log_data, parsed_log = load_and_parse_live_log(st.session_state.current_query_log_id, retrieval_crew_structure)
             if parsed_log:
-                 agents = parsed_log.get('retrieval_crew', {})
-                 for agent_role, data in agents.items():
-                    if data["logs"] or data["output"]:
-                        deliberation_col, output_col = st.columns(2)
-                        with deliberation_col:
-                            st.markdown(f"**Agent Deliberation:** `{agent_role}`")
-                            for log_tuple in data["logs"]: render_log_entry_ui(log_tuple, is_output=False)
-                        with output_col:
-                            st.markdown(f"**Agent Final Output:** `{agent_role}`")
-                            if data["output"]: render_log_entry_ui(data["output"], is_output=True)
+                if st.session_state.retrieval_mode_is_clarity:
+                    agents = parsed_log.get('retrieval_crew', {})
+                    for agent_role, data in agents.items():
+                        if data["logs"] or data["output"]:
+                            deliberation_col, output_col = st.columns(2)
+                            with deliberation_col:
+                                st.markdown(f"**Agent Deliberation:** `{agent_role}`")
+                                for log_tuple in data["logs"]: render_log_entry_ui(log_tuple, is_output=False)
+                            with output_col:
+                                st.markdown(f"**Agent Final Output:** `{agent_role}`")
+                                if data["output"]: render_log_entry_ui(data["output"], is_output=True)
+                else:
+                    for log_tuple in log_data.get("log_entries", []):
+                        render_log_entry_ui(log_tuple, is_output=True)
     else:
         with workstream_placeholder.container():
-            st.info("The agent workstream will appear here after you ask a question.")
+            st.info("The execution log will appear here after you ask a question.")

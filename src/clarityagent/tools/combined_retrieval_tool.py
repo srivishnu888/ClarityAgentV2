@@ -73,7 +73,7 @@ class CombinedRetrievalTool(BaseTool):
             return all_results
         vector_store = ChromaVectorStore(chroma_collection=chroma_collection)
         index = VectorStoreIndex.from_vector_store(vector_store)
-        retriever = index.as_retriever(similarity_top_k=3)
+        retriever = index.as_retriever(similarity_top_k=5)
         
         for purpose in tag_purposes:
             retrieved_nodes = retriever.retrieve(purpose)
